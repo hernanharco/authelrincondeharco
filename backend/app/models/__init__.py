@@ -4,6 +4,7 @@ Importar este módulo en main.py antes de create_all() asegura que
 todas las tablas se creen correctamente.
 """
 from app.models.company_profile import CompanyProfile
+from app.models.device_credential import DeviceCredential
 from app.models.module import Module
 from app.models.tenant import Tenant
 from app.models.tenant_module import TenantModule
@@ -19,4 +20,5 @@ __all__ = [
     "TenantModule",
     "UserTenant",
     "UserSession",
+    "DeviceCredential",
 ]

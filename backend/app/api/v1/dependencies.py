@@ -36,6 +36,8 @@ from app.repositories.ModuleRepository import ModuleRepository
 from app.services.module.ModuleService import ModuleService
 from app.repositories.TenantModuleRepository import TenantModuleRepository
 from app.services.tenant.TenantModuleService import TenantModuleService
+from app.services.devices import DeviceService
+from app.repositories.device_credential import DeviceCredentialRepository
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -103,6 +105,19 @@ def get_tenant_service(
 
 def get_membership_service(db: AsyncSession = Depends(get_db)) -> MembershipService:
     return MembershipService(db)
+
+
+def get_device_repository(db: AsyncSession = Depends(get_db)) -> DeviceCredentialRepository:
+    return DeviceCredentialRepository(db)
+
+
+def get_device_service(
+    db: AsyncSession = Depends(get_db),
+    repository: DeviceCredentialRepository = Depends(get_device_repository),
+    token_service: ITokenService = Depends(get_token_service),
+) -> DeviceService:
+    """Servicio de credenciales de dispositivo (T3a)."""
+    return DeviceService(db, repository, token_service)
 
 
 def get_pending_request_notifier(

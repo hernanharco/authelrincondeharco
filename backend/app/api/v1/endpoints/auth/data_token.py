@@ -25,7 +25,10 @@ from app.api.v1.dependencies import get_token_service
 from app.api.v1.endpoints.auth.sessions import get_session_id_claim
 from app.core.config import settings
 from app.core.crypto import get_public_key
-from app.core.security import get_current_active_user, oauth2_scheme
+from app.core.security import (
+    get_current_active_user_allow_device,
+    oauth2_scheme,
+)
 from app.db.session import get_db
 from app.interfaces.auth.ITokenService import ITokenService
 from app.models.user import User
@@ -52,7 +55,7 @@ async def get_hub_token_claims(token: str = Depends(oauth2_scheme)) -> dict[str,
     """
     Claims decodificados del hub JWT que autentica la petición.
 
-    El token ya fue validado por `get_current_active_user` (misma cabecera
+    El token ya fue validado por la dependencia de alcance de este endpoint (misma cabecera
     Authorization); aquí solo se re-lee su payload para heredar el claim
     `tenant` que mintió `/users/select-tenant`. Si la decodificación fallara
     se devuelve `{}`: el 401 lo garantiza la dependencia de usuario.
@@ -70,7 +73,9 @@ async def get_hub_token_claims(token: str = Depends(oauth2_scheme)) -> dict[str,
 
 @router.post("/data-token", response_model=TokenResponse)
 async def data_token(
-    user: User = Depends(get_current_active_user),
+    # T3a (S10): este es el ÚNICO endpoint que acepta un token de
+    # dispositivo; para el navegador sigue siendo el hub de siempre.
+    user: User = Depends(get_current_active_user_allow_device),
     token_service: ITokenService = Depends(get_token_service),
     hub_claims: dict[str, Any] = Depends(get_hub_token_claims),
     sid: str | None = Depends(get_session_id_claim),

@@ -75,10 +75,21 @@ def create_access_token(
 
 # --- DEPENDENCIAS BASE (ASYNC) ---
 
-async def get_current_user(
+# ── Alcance del token de dispositivo (T3a, S10) ─────────────────
+# Un hub JWT con `type: "device"` sirve SOLO para acuñar data tokens, que es
+# lo único que el APK necesita para firmar contra /presign. La aceptación se
+# DECLARA en el endpoint (`/auth/data-token` depende de la variante
+# allow_device); todo lo demás lo rechaza sin excepciones ni listas de rutas:
+# autorizar por string de path dentro de la dependencia compartida es una
+# lista que se olvida de actualizar y termina siendo un bypass.
+DEVICE_TOKEN_TYPE = "device"
+
+
+async def _authenticate(
     token: str = Depends(oauth2_scheme),
-    db: AsyncSession = Depends(get_db)
-) -> User:
+    db: AsyncSession = Depends(get_db),
+) -> tuple:
+    """Decodifica el bearer y devuelve (usuario, claims). No decide alcance."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="No se pudieron validar las credenciales o la sesión ha expirado",
@@ -101,11 +112,53 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None:
         raise credentials_exception
+    return user, payload
+
+
+async def get_current_user(
+    authenticated: tuple = Depends(_authenticate),
+) -> User:
+    """Usuario autenticado, SIN tokens de dispositivo.
+
+    Los tipos que ya existían ("access", "data", ausente) no se tocan: su
+    manejo queda exactamente como estaba.
+    """
+    user, payload = authenticated
+    if payload.get("type") == DEVICE_TOKEN_TYPE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token de dispositivo no autorizado en este endpoint",
+        )
     return user
+
+
+async def get_current_user_allow_device(
+    authenticated: tuple = Depends(_authenticate),
+) -> User:
+    """Variante del ÚNICO endpoint que acepta un token de dispositivo."""
+    user, _payload = authenticated
+    return user
+
 
 def get_current_active_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
+    if not current_user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Usuario inactivo"
+        )
+    return current_user
+
+
+def get_current_active_user_allow_device(
+    current_user: User = Depends(get_current_user_allow_device)
+) -> User:
+    """Misma comprobación de `is_active`, pero acepta token de dispositivo.
+
+    Existe para /auth/data-token y para nada más: el APK acuña ahí su data
+    token y con eso firma contra /presign.
+    """
     if not current_user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
