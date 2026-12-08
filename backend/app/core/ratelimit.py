@@ -49,6 +49,9 @@ def _get_client_ip(request) -> str:
 LIMIT_LOGIN = "10/minute"       # Login: máximo 10 intentos por minuto
 LIMIT_REGISTER = "3/minute"     # Registro: máximo 3 por minuto
 LIMIT_API_GENERAL = "100/minute"  # API general: máximo 100 requests por minuto
+# T6 (S1): superficies sin autenticar que escriben en la BD (filas de challenge)
+LIMIT_LOGIN_CHALLENGE = "10/minute"  # POST /auth/login-challenge: 10/min por IP
+LIMIT_LOGIN_EXCHANGE = "20/minute"   # POST /auth/login-exchange: 20/min por IP
 
 
 # ── Storage resiliente (R4: sin degradación a 500 cuando Redis cae) ──────────
