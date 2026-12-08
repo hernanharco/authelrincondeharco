@@ -122,6 +122,13 @@ class Settings(BaseSettings):
             return [i.strip().strip('"').strip("'") for i in v.split(",") if i.strip()]
         return []
 
+    # --- Descarga de la app (interstitial S4, login-por-codigo) ---
+    # URL pública del instalador / última versión. Si está declarada, el
+    # fallback del interstitial de `auth/callback` muestra el enlace
+    # «Descargar la última versión»; sin declaración no se emite ningún
+    # enlace (ni href vacío). Opcional: None por defecto.
+    app_download_url: Optional[str] = Field(None, alias="APP_DOWNLOAD_URL")
+
     # --- URLs de Frontend y Backend ---
     frontend_origin: Optional[str] = Field(None, alias="FRONTEND_ORIGIN")
     backend_url: str = Field("http://localhost:8000", alias="BACKEND_URL")
