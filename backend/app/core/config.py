@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     jwt_audience: Optional[str] = Field(None, alias="JWT_AUDIENCE")
     API_V1_STR: str = "/api/v1"
 
+    # --- Login por código (PKCE — feature login-por-codigo, S1-S3) ---
+    # Vida máxima de un challenge de login: el navegador SÓLO autoriza
+    # (callback de Google) y la app canjea con el verifier, que nunca sale
+    # de la app. 10 minutos cubren volver del navegador al foco de la app.
+    login_challenge_ttl_seconds: int = Field(
+        600, alias="LOGIN_CHALLENGE_TTL_SECONDS"
+    )
+
     # --- Claves RSA para RS256 ---
     # Si no se proveen, se auto-generan en app/core/crypto.py
     rsa_private_key: Optional[str] = Field(None, alias="RSA_PRIVATE_KEY")

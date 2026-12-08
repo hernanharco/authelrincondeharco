@@ -255,6 +255,34 @@ class TestAuthEndpoints:
         await db_session.refresh(user)
         assert user.origin == "rincom"
 
+    async def test_google_callback_without_challenge_still_hands_token_in_query(
+        self, client, db_session, test_user, mock_google_exchange
+    ):
+        """Regresión T2 (S5): un redirect_to con query propia pero SIN
+        `challenge` recibe el token EXACTAMENTE como antes —
+        `?foo=bar&token=...`, cookie httpOnly incluida. La llegada de
+        `challenge=` al callback no puede cambiar este flujo."""
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+
+        state = json.dumps(
+            {"redirect_to": "https://riderdefensa.rincom.es/auth/callback?foo=bar"}
+        )
+        response = await client.get(
+            "/api/v1/auth/callback", params={"code": "test_code", "state": state}
+        )
+
+        assert response.status_code == status.HTTP_307_TEMPORARY_REDIRECT
+        location = response.headers["location"]
+        assert location.startswith(
+            "https://riderdefensa.rincom.es/auth/callback?foo=bar&token="
+        )
+        assert "challenge=" not in location
+        set_cookie = response.headers.get("set-cookie", "")
+        assert "access_token=" in set_cookie
+        assert "httponly" in set_cookie.lower()
+
     async def test_google_callback_userinfo_without_email(
         self, client, mock_google_exchange
     ):

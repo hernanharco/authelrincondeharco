@@ -12,9 +12,13 @@ from app.api.v1.dependencies import (
     get_auth_service,
     get_pending_request_notifier,
 )
+from app.api.v1.endpoints.auth.login_challenge import (
+    get_login_challenge_service,
+)
 from app.core.config import settings
 from app.core.geo import extract_request_location
 from app.services.auth.AuthService import AuthService
+from app.services.auth.LoginChallengeService import LoginChallengeService
 from app.services.email.PendingRequestNotifier import PendingRequestNotifier
 
 logger = logging.getLogger("authCore.google")
@@ -232,6 +236,19 @@ def _is_app_destination(url: str) -> bool:
     return bool(scheme) and scheme not in ("http", "https")
 
 
+def _challenge_from_redirect(url: str) -> str | None:
+    """Valor del parámetro `challenge` en el redirect resuelto, si lo lleva.
+
+    T2 (login-por-codigo): su presencia cambia el contrato del callback —
+    se autoriza el challenge server-side y el token NO viaja en la URL (S1).
+    """
+    try:
+        values = parse_qs(urlparse(url).query).get("challenge", [])
+    except ValueError:
+        return None
+    return values[0] if values and values[0] else None
+
+
 def _app_interstitial(url: str) -> HTMLResponse:
     """Página con un enlace visible hacia el esquema propio de la app.
 
@@ -386,6 +403,9 @@ async def google_callback(
     state: str = "",
     auth_service: AuthService = Depends(get_auth_service),
     pending_notifier: PendingRequestNotifier = Depends(get_pending_request_notifier),
+    login_challenge_service: LoginChallengeService = Depends(
+        get_login_challenge_service
+    ),
 ):
     try:
         # Extraer el origin (sitio de origen) del redirect_to antes de procesar
@@ -427,10 +447,25 @@ async def google_callback(
 
         # Determinar destino
         redirect_dest = _get_frontend_redirect(state)
+
+        # ── T2 (login-por-codigo): el destino lleva `challenge=` ──────
+        # El navegador SÓLO autoriza (S1): se marca el challenge con el
+        # usuario y el token interno, y el Location sale SIN `token=`.
+        # Sin `challenge`, el flujo de abajo es exactamente el de siempre.
+        challenge = _challenge_from_redirect(redirect_dest)
+        if challenge:
+            await login_challenge_service.authorize(
+                challenge, user.id, internal_token
+            )
+
         is_superadmin = user.role.value == "SUPERADMIN" if hasattr(user, 'role') else False
         is_authcore_frontend = redirect_dest.startswith(FRONTEND_URL)
 
-        if is_superadmin and is_authcore_frontend:
+        if challenge:
+            # Destino del spoke conservado tal cual (con `challenge=`):
+            # ni el rewrite al dashboard/select-tenant del hub ni el token.
+            pass
+        elif is_superadmin and is_authcore_frontend:
             # SUPERADMIN en authCore → ir directo al dashboard
             redirect_dest = f"{FRONTEND_URL}/dashboard"
         elif is_authcore_frontend:
@@ -440,7 +475,15 @@ async def google_callback(
         # El token se pasa vía cookie o PATH según el caso
 
         # Crear response con la URL correcta
-        if not redirect_dest.startswith(FRONTEND_URL):
+        if challenge:
+            # S1: sin `token=` en la URL — sólo `challenge=`. Sólo el
+            # holder del verifier (la app) puede canjearlo por el token.
+            response = (
+                _app_interstitial(redirect_dest)
+                if _is_app_destination(redirect_dest)
+                else RedirectResponse(url=redirect_dest)
+            )
+        elif not redirect_dest.startswith(FRONTEND_URL):
             # Cross-origin: pasar token como query param para que el sitio lo reciba
             separator = "&" if "?" in redirect_dest else "?"
             token_url = f"{redirect_dest}{separator}token={internal_token}"
