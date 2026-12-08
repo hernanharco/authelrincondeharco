@@ -663,10 +663,16 @@ class TestAllowedAppRedirect:
         state = json.dumps({"redirect_to": "riderdefensa://auth:8080/callback"})
         assert _get_frontend_redirect(state) == f"{FRONTEND_URL}/login"
 
-    async def test_google_callback_app_url_carries_token(
+    async def test_google_callback_app_url_renders_interstitial(
         self, client, db_session, test_user, mock_google_exchange, monkeypatch
     ):
-        """Integración: con el esquema declarado, el token sale hacia la app."""
+        """Integración: con el esquema declarado, el token sale hacia la app
+        por una PÁGINA con gesto de usuario, no por un 307.
+
+        El 307 directo a `riderdefensa://…` lo descarta el navegador en varios
+        teléfonos: la pestaña se queda cargando, la app nunca recibe el token y
+        el rider vuelve al login. Un enlace que toca la persona sí se honra.
+        """
         monkeypatch.setattr(settings, "allowed_redirect_app_urls", [self.APP_URL])
         mock_google_exchange({"email": "test@example.com", "name": "Test User"})
         db_session.add(test_user)
@@ -677,9 +683,49 @@ class TestAllowedAppRedirect:
             "/api/v1/auth/callback", params={"code": "test_code", "state": state}
         )
 
-        assert response.status_code == status.HTTP_307_TEMPORARY_REDIRECT
-        location = response.headers["location"]
-        assert location.startswith(f"{self.APP_URL}?token=")
+        assert response.status_code == status.HTTP_200_OK
+        # Nada de Location: el navegador no debe seguir nada por su cuenta.
+        assert "location" not in response.headers
+        # El token viaja en el cuerpo: ni caché ni referrer pueden filtrarlo.
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert f'href="{self.APP_URL}?token=' in response.text
+        assert "Abrir la aplicación" in response.text
+
+    async def test_app_interstitial_keeps_the_nonce_and_escapes_the_query(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """El redirect_to del APK trae `?nonce=…`: el enlace lo conserva y el
+        `&` sale escapado (el HTML se arma con el token dentro)."""
+        monkeypatch.setattr(settings, "allowed_redirect_app_urls", [self.APP_URL])
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+
+        state = json.dumps({"redirect_to": f"{self.APP_URL}?nonce=abc123"})
+        response = await client.get(
+            "/api/v1/auth/callback", params={"code": "test_code", "state": state}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert f'href="{self.APP_URL}?nonce=abc123&amp;token=' in response.text
+
+    async def test_pending_for_app_url_renders_the_same_interstitial(
+        self, client, db_session, mock_google_exchange, monkeypatch
+    ):
+        """Un usuario nuevo también vuelve a la app: `status=pending` no puede
+        perderse en un 307 que el navegador no sigue."""
+        monkeypatch.setattr(settings, "allowed_redirect_app_urls", [self.APP_URL])
+        mock_google_exchange({"email": "nuevo@example.com", "name": "Nuevo"})
+
+        state = json.dumps({"redirect_to": self.APP_URL})
+        response = await client.get(
+            "/api/v1/auth/callback", params={"code": "test_code", "state": state}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "location" not in response.headers
+        assert f'href="{self.APP_URL}?status=pending"' in response.text
 
 
 # --- FIXTURES ---

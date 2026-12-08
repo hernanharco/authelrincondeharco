@@ -1,11 +1,12 @@
 # app/api/v1/endpoints/auth/google.py
 import json
 import logging
+from html import escape
 from typing import List
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.api.v1.dependencies import (
     get_auth_service,
@@ -221,7 +222,73 @@ def _get_frontend_redirect(state: str = "") -> str:
         return default
 
 
-def _status_or_error_redirect(state: str, query: str) -> RedirectResponse:
+def _is_app_destination(url: str) -> bool:
+    """True si `url` es el callback de un APK (esquema propio, no http/https).
+
+    Sólo esas URLs necesitan la página intermedia: `_get_frontend_redirect` ya
+    validó el esquema contra ALLOWED_REDIRECT_APP_URLS.
+    """
+    scheme = (urlparse(url).scheme or "").lower()
+    return bool(scheme) and scheme not in ("http", "https")
+
+
+def _app_interstitial(url: str) -> HTMLResponse:
+    """Página con un enlace visible hacia el esquema propio de la app.
+
+    Un 307 a `riderdefensa://…` lo descarta el navegador en varios teléfonos
+    (verificado en rider-defensa: la pestaña queda cargando, la app nunca
+    recibe el token y el rider vuelve al login). La navegación a un esquema
+    externo que nace de un gesto de la persona sí se honra, así que el token
+    viaja en un `<a href>` que hay que tocar.
+
+    El token va en la URL del enlace ⇒ `no-store` (que no quede en cachés) y
+    `no-referrer` (que no salga en cabeceras) además del `<meta name=referrer>`.
+    """
+    safe_url = escape(url, quote=True)
+    return HTMLResponse(
+        content=f"""<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Abrir la aplicación</title>
+<style>
+  :root {{ color-scheme: dark; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center;
+         padding: 24px; background: #0b0b0f; color: #f4f4f5;
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
+  .card {{ width: 100%; max-width: 360px; background: #18181b;
+          border: 1px solid #27272a; border-radius: 16px;
+          padding: 28px 24px; text-align: center; }}
+  h1 {{ margin: 0 0 8px; font-size: 20px; }}
+  p {{ margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #a1a1aa; }}
+  .cta {{ display: block; padding: 14px 18px; border-radius: 10px;
+         background: #4f46e5; color: #fff; font-size: 16px;
+         font-weight: 600; text-decoration: none; }}
+  .cta:active {{ background: #4338ca; }}
+  .hint {{ margin: 18px 0 0; font-size: 12px; color: #71717a; }}
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Abrir la aplicación</h1>
+    <p>Tu sesión está lista. Tocá el botón para volver a la app y terminar de entrar.</p>
+    <a class="cta" href="{safe_url}" rel="noreferrer">Abrir la aplicación</a>
+    <p class="hint">Si el botón no abre nada, volvé a la app desde la pantalla de inicio del teléfono.</p>
+  </main>
+</body>
+</html>""",
+        status_code=200,
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+def _status_or_error_redirect(state: str, query: str) -> Response:
     """
     Redirect de post-login no exitoso (pending / error) con `query` ya codificada
     ("status=pending" o "error=...").
@@ -233,6 +300,11 @@ def _status_or_error_redirect(state: str, query: str) -> RedirectResponse:
     histórico: FRONTEND_URL/login. Nunca se añade el token.
     """
     redirect_dest = _get_frontend_redirect(state)
+    # El APK también necesita enterarse de un pendiente o de un error: un 307
+    # al esquema propio se perdería igual que el del login exitoso.
+    if _is_app_destination(redirect_dest):
+        separator = "&" if "?" in redirect_dest else "?"
+        return _app_interstitial(f"{redirect_dest}{separator}{query}")
     if redirect_dest.startswith(FRONTEND_URL):
         redirect_dest = f"{FRONTEND_URL}/login"
     separator = "&" if "?" in redirect_dest else "?"
@@ -318,7 +390,13 @@ async def google_callback(
             # Cross-origin: pasar token como query param para que el sitio lo reciba
             separator = "&" if "?" in redirect_dest else "?"
             token_url = f"{redirect_dest}{separator}token={internal_token}"
-            response = RedirectResponse(url=token_url)
+            # Esquema propio del APK → página con gesto de usuario; el 307 seco
+            # lo descarta el navegador y la app se queda sin sesión.
+            response = (
+                _app_interstitial(token_url)
+                if _is_app_destination(redirect_dest)
+                else RedirectResponse(url=token_url)
+            )
         else:
             response = RedirectResponse(url=redirect_dest)
 
