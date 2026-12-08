@@ -357,12 +357,11 @@ class TestLoginExchangeFlow:
         assert second["status"] == status.HTTP_401_UNAUTHORIZED
         assert second["body"] == {"detail": "challenge_used"}
 
-    async def test_failed_exchange_does_not_consume(
+    async def test_verifier_mismatch_consumes_the_challenge(
         self, client, db_session, test_user, mock_google_exchange
     ):
-        """Decisión T2 (contrato: 'en éxito se marca usado'): un canje con
-        verifier incorrecto NO consume el challenge — el canje legítimo
-        posterior sigue funcionando."""
+        """S3 (T5): un verifier incorrecto es un intento de adivinanza y quema el
+        challenge — el canje correcto posterior ya no puede usarlo."""
         mock_google_exchange({"email": "test@example.com", "name": "Test User"})
         db_session.add(test_user)
         await db_session.commit()
@@ -375,6 +374,27 @@ class TestLoginExchangeFlow:
         assert bad["status"] == status.HTTP_401_UNAUTHORIZED
         assert bad["body"] == {"detail": "verifier_mismatch"}
 
+        good = await _exchange(client, created["challenge"], verifier)
+        assert good["status"] == status.HTTP_401_UNAUTHORIZED
+        assert good["body"] == {"detail": "challenge_used"}
+
+    async def test_not_authorized_does_not_consume(
+        self, client, db_session, test_user, mock_google_exchange
+    ):
+        """S3 (T5): `not_authorized` NO quema — la app puede despertar antes de
+        que el callback del hub marque la autorización, y ese reintento vale."""
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+
+        verifier = _verifier()
+        created = await _create_challenge(client)
+
+        pending = await _exchange(client, created["challenge"], verifier)
+        assert pending["status"] == status.HTTP_401_UNAUTHORIZED
+        assert pending["body"] == {"detail": "challenge_not_authorized"}
+
+        await _authorize_via_callback(client, created["challenge"], SPOKE_CALLBACK)
         good = await _exchange(client, created["challenge"], verifier)
         assert good["status"] == status.HTTP_200_OK, good["body"]
 

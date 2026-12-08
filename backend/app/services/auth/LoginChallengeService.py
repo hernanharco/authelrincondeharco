@@ -193,6 +193,19 @@ class LoginChallengeService:
             hashlib.sha256(code_verifier.encode("utf-8")).digest()
         ).rstrip(b"=").decode("ascii")
         if not hmac.compare_digest(_sha256_hex(derived), row.code_challenge_hash):
+            # S3 (T5): un verifier incorrecto es un intento de adivinanza y quema
+            # el challenge. `not_authorized` NO se quema: la app puede despertar
+            # antes de que el callback del hub marque la autorización y reintentar.
+            burned = await self.db.execute(
+                update(LoginChallenge)
+                .where(
+                    LoginChallenge.challenge_hash == challenge_hash,
+                    LoginChallenge.used_at.is_(None),
+                )
+                .values(used_at=now)
+            )
+            if burned.rowcount == 1:
+                await self.db.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=ERR_VERIFIER_MISMATCH,
