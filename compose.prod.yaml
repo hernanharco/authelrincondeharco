@@ -111,6 +111,10 @@ services:
       # Quien no lo quiera lo pisa en su .env con ALLOWED_REDIRECT_APP_URLS=.
       ALLOWED_REDIRECT_APP_URLS: ${ALLOWED_REDIRECT_APP_URLS:-riderdefensa://auth/callback}
 
+      # Enlace que ofrece la página del callback cuando la app no se abre
+      # (login-por-codigo T1). Vacío = la página avisa sin link.
+      APP_DOWNLOAD_URL: ${APP_DOWNLOAD_URL:-}
+
       # Cloudinary (opcional)
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
