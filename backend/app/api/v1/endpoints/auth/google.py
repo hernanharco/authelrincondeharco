@@ -243,8 +243,52 @@ def _app_interstitial(url: str) -> HTMLResponse:
 
     El token va en la URL del enlace ⇒ `no-store` (que no quede en cachés) y
     `no-referrer` (que no salga en cabeceras) además del `<meta name=referrer>`.
+
+    S4 (login-por-codigo): si el toque no abre la app, la página lo dice a
+    los ~2 s. El bloque `#app-fallback` arranca `hidden` y el script inline
+    lo revela sólo si la página sigue visible (si se ocultó antes, la app se
+    abrió y no se muestra). Con APP_DOWNLOAD_URL declarada, el fallback añade
+    el enlace secundario «Descargar la última versión». Script inline, sin
+    recursos externos, y no-op cuando no hay `document`.
     """
     safe_url = escape(url, quote=True)
+    download_href = ""
+    if settings.app_download_url:
+        safe_download = escape(str(settings.app_download_url), quote=True)
+        download_href = (
+            f'\n      <a class="download" href="{safe_download}" '
+            'rel="noreferrer">Descargar la última versión</a>'
+        )
+    script = """<script>
+  (function () {
+    // S4: sin `document` (SSR / entorno sin navegador) esto es no-op.
+    if (typeof document === "undefined") return;
+    var cta = document.querySelector("a.cta");
+    var fallback = document.getElementById("app-fallback");
+    if (!cta || !fallback) return;
+    var timer = null;
+    function cancel() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+    function reveal() {
+      timer = null;
+      if (document.visibilityState === "visible") fallback.hidden = false;
+    }
+    cta.addEventListener("click", function () {
+      cancel();
+      timer = setTimeout(reveal, 2000);
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") cancel();
+    });
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("pagehide", cancel);
+    }
+  })();
+</script>"""
     return HTMLResponse(
         content=f"""<!doctype html>
 <html lang="es">
@@ -269,6 +313,11 @@ def _app_interstitial(url: str) -> HTMLResponse:
          font-weight: 600; text-decoration: none; }}
   .cta:active {{ background: #4338ca; }}
   .hint {{ margin: 18px 0 0; font-size: 12px; color: #71717a; }}
+  .fallback {{ margin-top: 18px; padding-top: 16px; border-top: 1px solid #27272a;
+              text-align: left; }}
+  .fallback p {{ margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: #e4e4e7; }}
+  .fallback .fallback-title {{ font-weight: 600; color: #f4f4f5; }}
+  .fallback .download {{ font-size: 13px; color: #818cf8; }}
 </style>
 </head>
 <body>
@@ -277,7 +326,12 @@ def _app_interstitial(url: str) -> HTMLResponse:
     <p>Tu sesión está lista. Tocá el botón para volver a la app y terminar de entrar.</p>
     <a class="cta" href="{safe_url}" rel="noreferrer">Abrir la aplicación</a>
     <p class="hint">Si el botón no abre nada, volvé a la app desde la pantalla de inicio del teléfono.</p>
+    <div class="fallback" id="app-fallback" hidden>
+      <p class="fallback-title">La aplicación no se abrió.</p>
+      <p>Comprobá que tengas instalada la última versión de la aplicación. Si sigue sin abrir, volvé a la app desde la pantalla de inicio del teléfono e intentá otra vez desde allí.</p>{download_href}
+    </div>
   </main>
+  {script}
 </body>
 </html>""",
         status_code=200,

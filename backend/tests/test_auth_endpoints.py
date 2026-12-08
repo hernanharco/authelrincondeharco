@@ -728,6 +728,140 @@ class TestAllowedAppRedirect:
         assert f'href="{self.APP_URL}?status=pending"' in response.text
 
 
+class TestAppInterstitialFallback:
+    """S4 (login-por-codigo): el interstitial nunca deja al usuario en
+    silencio. Si el toque no abre la app, la página lo dice en el momento y
+    ofrece la salida concreta (volver a la app / descargar la última versión).
+
+    Todo se afirma contra el HTML servido (cuerpo + cabeceras), nunca contra
+    los internos del generador.
+    """
+
+    APP_URL = "riderdefensa://auth/callback"
+    DOWNLOAD_TEXT = "Descargar la última versión"
+
+    async def _render(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """Login de Google devuelto a la app -> 200 con el interstitial."""
+        monkeypatch.setattr(settings, "allowed_redirect_app_urls", [self.APP_URL])
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+        state = json.dumps({"redirect_to": self.APP_URL})
+        return await client.get(
+            "/api/v1/auth/callback", params={"code": "test_code", "state": state}
+        )
+
+    async def test_fallback_starts_hidden_and_script_wires_timer_visibility(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """El bloque de aviso ya está en el HTML pero OCULTO; el script inline
+        arma un temporizador de ~2 s al tocar el CTA y lo revela sólo si la
+        página sigue visible (si se ocultó, la app se abrió y no se muestra).
+        """
+        response = await self._render(
+            client, db_session, test_user, mock_google_exchange, monkeypatch
+        )
+
+        # S5: nada de lo previo cambia — 200, sin Location, mismas cabeceras
+        # y el token sigue en el enlace de la app.
+        assert response.status_code == status.HTTP_200_OK
+        assert "location" not in response.headers
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert f'href="{self.APP_URL}?token=' in response.text
+
+        body = response.text
+        # El bloque existe y arranca oculto (atributo `hidden` en su etiqueta).
+        fallback_tag = re.search(r'<[^>]*id="app-fallback"[^>]*>', body)
+        assert fallback_tag is not None, "falta el bloque #app-fallback"
+        assert "hidden" in fallback_tag.group(0), "el bloque debe empezar oculto"
+        # Copy en español: qué pasó y qué hacer (volver a la app / versión).
+        assert "La aplicación no se abrió" in body
+        assert "pantalla de inicio" in body
+        # Cableado del temporizador/visibilidad en el script inline, y el
+        # guard que lo convierte en no-op cuando no hay `document`.
+        for marker in (
+            "typeof document",
+            "setTimeout",
+            "clearTimeout",
+            "2000",
+            "visibilitychange",
+            "pagehide",
+            "visibilityState",
+        ):
+            assert marker in body, f"marca ausente en el HTML servido: {marker}"
+
+    async def test_fallback_offers_the_download_url_when_configured(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """Con APP_DOWNLOAD_URL declarada, el fallback añade el enlace
+        secundario «Descargar la última versión» con esa URL exacta."""
+        download = "https://descargas.example.com/riderdefensa.apk"
+        monkeypatch.setattr(settings, "app_download_url", download)
+
+        response = await self._render(
+            client, db_session, test_user, mock_google_exchange, monkeypatch
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.text
+        assert self.DOWNLOAD_TEXT in body
+        assert f'href="{download}"' in body
+
+    async def test_fallback_without_download_url_renders_no_link(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """Sin APP_DOWNLOAD_URL el fallback sale igual, pero SIN el enlace
+        secundario y sin ningún `href` vacío."""
+        monkeypatch.setattr(settings, "app_download_url", None)
+
+        response = await self._render(
+            client, db_session, test_user, mock_google_exchange, monkeypatch
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.text
+        assert 'id="app-fallback"' in body
+        assert self.DOWNLOAD_TEXT not in body
+        assert 'href=""' not in body
+
+    async def test_interstitial_keeps_the_page_self_contained(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """Guard (requisito 4): la página sigue autocontenida — un solo
+        `<script>` inline y ningún recurso externo (sin `src`, sin `<link>`,
+        sin `@import`)."""
+        monkeypatch.setattr(settings, "app_download_url", None)
+
+        response = await self._render(
+            client, db_session, test_user, mock_google_exchange, monkeypatch
+        )
+
+        body = response.text
+        assert body.count("<script") == 1
+        assert "<script src" not in body
+        assert "<link " not in body
+        assert "@import" not in body
+
+    async def test_download_url_is_escaped_like_the_token_url(
+        self, client, db_session, test_user, mock_google_exchange, monkeypatch
+    ):
+        """El enlace de descarga pasa por el mismo escaping que el token:
+        un `&` en la URL sale como `&amp;`, nunca crudo."""
+        download = "https://descargas.example.com/apk?u=1&v=2"
+        monkeypatch.setattr(settings, "app_download_url", download)
+
+        response = await self._render(
+            client, db_session, test_user, mock_google_exchange, monkeypatch
+        )
+
+        body = response.text
+        assert 'href="https://descargas.example.com/apk?u=1&amp;v=2"' in body
+        assert 'href="https://descargas.example.com/apk?u=1&v=2"' not in body
+
+
 # --- FIXTURES ---
 
 @pytest.fixture
