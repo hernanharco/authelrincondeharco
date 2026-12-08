@@ -40,6 +40,51 @@ class TokenResponse(BaseModel):
     expires_in: int
 
 
+class LoginChallengeRequest(BaseModel):
+    """T2 (login-por-codigo): la app pide un challenge PKCE antes de abrir
+    el navegador. El verifier NUNCA viaja; sólo el code_challenge S256."""
+
+    code_challenge: str = Field(
+        ...,
+        min_length=1,
+        max_length=256,
+        description="BASE64URL(SHA-256(verifier)) sin padding (RFC 7636)",
+    )
+    code_challenge_method: str = Field(
+        ..., description="Método PKCE; sólo se soporta S256"
+    )
+    redirect_to: str = Field(
+        ...,
+        min_length=1,
+        max_length=2048,
+        description=(
+            "URL http(s) del spoke o ruta relativa del hub; validada "
+            "contra las allowlists del callback"
+        ),
+    )
+
+
+class LoginChallengeResponse(BaseModel):
+    """Respuesta de POST /login-challenge."""
+
+    challenge: str
+    expires_in: int
+
+
+class LoginExchangeRequest(BaseModel):
+    """T2: la app canjea challenge + verifier al volver del navegador."""
+
+    challenge: str = Field(..., min_length=1, max_length=256)
+    code_verifier: str = Field(..., min_length=1, max_length=256)
+
+
+class LoginExchangeResponse(BaseModel):
+    """Mismo payload que el login de Google entrega a un spoke (contrato T2)."""
+
+    access_token: str
+    expires_in: int
+
+
 class PasswordResetRequest(BaseModel):
     """Schema para solicitud de reset de contraseña."""
 
