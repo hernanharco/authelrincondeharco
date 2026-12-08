@@ -18,6 +18,12 @@ Contrato bajo prueba:
   (unknown/expired/used) responden con la misma forma: mismo status (401),
   misma estructura `{"detail": "<code>"}` y ningún otro dato.
 
+- Rate limit T6 (S1): `login-challenge` 10/minute y `login-exchange`
+  20/minute por IP (slowapi, misma clave `key_func` que el resto del repo);
+  la forma 429 es la del handler global registrado en `app/main.py` y no
+  revela nada del challenge. Estos tests reencienden el limiter con el
+  fixture local `rate_limit_on` (conftest lo desactiva autouse).
+
 RED: este archivo se escribió antes que la implementación.
 """
 import base64
@@ -30,6 +36,7 @@ from fastapi import status
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.ratelimit import limiter
 
 pytestmark = pytest.mark.asyncio
 
@@ -49,16 +56,23 @@ def _s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
+def _challenge_payload(verifier: str, redirect_to: str = SPOKE_CALLBACK) -> dict:
+    """Payload de POST /login-challenge para un verifier que el test conoce."""
+    return {
+        "code_challenge": _s256(verifier),
+        "code_challenge_method": "S256",
+        "redirect_to": redirect_to,
+    }
+
+
 async def _create_challenge(
     client, redirect_to: str = SPOKE_CALLBACK, method: str = "S256"
 ) -> dict:
     """POST /login-challenge y devuelve el body (falla el test si no es 200)."""
     verifier = _verifier()
-    payload = {
-        "code_challenge": _s256(verifier),
-        "code_challenge_method": method,
-        "redirect_to": redirect_to,
-    }
+    payload = _challenge_payload(verifier, redirect_to)
+    if method != "S256":
+        payload["code_challenge_method"] = method
     response = await client.post("/api/v1/auth/login-challenge", json=payload)
     assert response.status_code == status.HTTP_200_OK, response.text
     return response.json()
@@ -453,3 +467,207 @@ class TestLoginExchangeFlow:
         assert unknown["body"]["detail"] == "challenge_unknown"
         assert expired["body"]["detail"] == "challenge_expired"
         assert used["body"]["detail"] == "challenge_used"
+
+
+# ── Rate limit (T6 — S1): superficies sin autenticar que escriben ──────────
+
+@pytest.fixture
+def rate_limit_on():
+    """Reenciende el limiter global SÓLO durante el test.
+
+    `tests/conftest.py` lo desactiva autouse en toda la suite
+    (`disable_rate_limiter`), así que el resto de tests —incluidos los de
+    este archivo— nunca ve un 429. Aquí hace falta el comportamiento real:
+    se reactiva, se limpian los contadores al entrar y al salir, y el teardown
+    de conftest restaura además el valor previo, así que nada se filtra al
+    resto de la suite.
+    """
+    previous = limiter.enabled
+    limiter.reset()
+    limiter.enabled = True
+    yield
+    limiter.enabled = previous
+    limiter.reset()
+
+
+class TestLoginRateLimit:
+    """T6 (S1): `login-challenge` 10/minute, `login-exchange` 20/minute.
+
+    Misma clave que el resto de límites del repo (`key_func=_get_client_ip`:
+    primera IP de X-Forwarded-For o la remota) y la misma forma 429 que el
+    resto de endpoints limitados: el handler global de slowapi de
+    `app/main.py` → `{"error": "Rate limit exceeded: ..."}`.
+    """
+
+    async def test_challenge_limited_to_ten_per_minute(
+        self, client, rate_limit_on, db_session
+    ):
+        """A las 11 peticiones de challenge en un minuto: 429, sin fila nueva."""
+        from app.models.login_challenge import LoginChallenge
+
+        payload = _challenge_payload(_verifier())
+        for _ in range(10):
+            response = await client.post(
+                "/api/v1/auth/login-challenge", json=payload
+            )
+            assert response.status_code == status.HTTP_200_OK, response.text
+
+        blocked = await client.post(
+            "/api/v1/auth/login-challenge", json=payload
+        )
+        assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        # Forma 429 existente del repo, sin datos del challenge (anti-leak)
+        assert blocked.json() == {"error": "Rate limit exceeded: 10 per 1 minute"}
+        assert "code_challenge" not in blocked.text
+        assert "redirect_to" not in blocked.text
+
+        # El intento bloqueado no escribió: exactamente los 10 permitidos
+        rows = (await db_session.execute(select(LoginChallenge))).scalars().all()
+        assert len(rows) == 10
+
+    async def test_exchange_limited_to_twenty_per_minute(self, client, rate_limit_on):
+        """A las 21 peticiones de canje en un minuto: 429; debajo, los 401
+        tipados siguen intactos (S2)."""
+        for _ in range(20):
+            result = await _exchange(client, "id-que-no-existe", _verifier())
+            assert result["status"] == status.HTTP_401_UNAUTHORIZED
+            assert result["body"] == {"detail": "challenge_unknown"}
+
+        blocked = await _exchange(client, "id-que-no-existe", _verifier())
+        assert blocked["status"] == status.HTTP_429_TOO_MANY_REQUESTS
+        assert blocked["body"] == {
+            "error": "Rate limit exceeded: 20 per 1 minute"
+        }
+        assert "challenge_unknown" not in json.dumps(blocked["body"])
+
+    async def test_limit_is_keyed_per_client_ip(self, client, rate_limit_on):
+        """La clave es la IP del cliente (X-Forwarded-For, como el resto de
+        límites del repo): agotar el presupuesto de una IP no bloquea a otra."""
+        payload = _challenge_payload(_verifier())
+        headers_blocked = {"X-Forwarded-For": "203.0.113.7"}
+        for _ in range(10):
+            response = await client.post(
+                "/api/v1/auth/login-challenge", json=payload, headers=headers_blocked
+            )
+            assert response.status_code == status.HTTP_200_OK, response.text
+
+        blocked = await client.post(
+            "/api/v1/auth/login-challenge", json=payload, headers=headers_blocked
+        )
+        assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+        # Otra IP: contador propio, sigue en su presupuesto
+        other = await client.post(
+            "/api/v1/auth/login-challenge",
+            json=payload,
+            headers={"X-Forwarded-For": "203.0.113.8"},
+        )
+        assert other.status_code == status.HTTP_200_OK, other.text
+
+    async def test_under_limit_flow_and_typed_401s_unchanged(
+        self, client, rate_limit_on, db_session, test_user, mock_google_exchange,
+        monkeypatch,
+    ):
+        """Bajo el límite nada cambia: happy path, un solo uso y los cinco
+        401 tipados responden igual con el limiter encendido."""
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+
+        # Happy path S1+S2
+        verifier = _verifier()
+        created = await client.post(
+            "/api/v1/auth/login-challenge", json=_challenge_payload(verifier)
+        )
+        assert created.status_code == status.HTTP_200_OK, created.text
+        challenge = created.json()["challenge"]
+        await _authorize_via_callback(client, challenge, SPOKE_CALLBACK)
+        ok = await _exchange(client, challenge, verifier)
+        assert ok["status"] == status.HTTP_200_OK, ok["body"]
+        assert set(ok["body"].keys()) == {"access_token", "expires_in"}
+
+        # Un solo uso (S3)
+        again = await _exchange(client, challenge, verifier)
+        assert again["status"] == status.HTTP_401_UNAUTHORIZED
+        assert again["body"] == {"detail": "challenge_used"}
+
+        # Los cinco errores tipados, sin cambios
+        unknown = await _exchange(client, "id-que-no-existe", _verifier())
+        assert unknown["body"] == {"detail": "challenge_unknown"}
+
+        pending = await _create_challenge(client)
+        not_authorized = await _exchange(client, pending["challenge"], _verifier())
+        assert not_authorized["body"] == {"detail": "challenge_not_authorized"}
+
+        mismatch_challenge = await _create_challenge(client)
+        await _authorize_via_callback(
+            client, mismatch_challenge["challenge"], SPOKE_CALLBACK
+        )
+        mismatch = await _exchange(
+            client, mismatch_challenge["challenge"], _verifier() + "otra"
+        )
+        assert mismatch["body"] == {"detail": "verifier_mismatch"}
+
+        monkeypatch.setattr(settings, "login_challenge_ttl_seconds", -10)
+        expired_challenge = await _create_challenge(client)
+        await _authorize_via_callback(
+            client, expired_challenge["challenge"], SPOKE_CALLBACK
+        )
+        expired = await _exchange(client, expired_challenge["challenge"], _verifier())
+        assert expired["body"] == {"detail": "challenge_expired"}
+
+    async def test_429_does_not_consume_or_mutate_the_challenge(
+        self, client, rate_limit_on, db_session, test_user, mock_google_exchange
+    ):
+        """Un 429 en el canje no toca el challenge: la fila queda como estaba
+        y, agotada la ventana, el canje correcto sigue funcionando."""
+        from app.models.login_challenge import LoginChallenge
+
+        mock_google_exchange({"email": "test@example.com", "name": "Test User"})
+        db_session.add(test_user)
+        await db_session.commit()
+
+        verifier = _verifier()
+        created = await client.post(
+            "/api/v1/auth/login-challenge", json=_challenge_payload(verifier)
+        )
+        assert created.status_code == status.HTTP_200_OK, created.text
+        challenge = created.json()["challenge"]
+        await _authorize_via_callback(client, challenge, SPOKE_CALLBACK)
+
+        # Estado tras la autorización (lo que el 429 NO debe alterar)
+        where = LoginChallenge.challenge_hash == hashlib.sha256(
+            challenge.encode("utf-8")
+        ).hexdigest()
+        row = (await db_session.execute(select(LoginChallenge).where(where))).scalar_one()
+        authorized = (row.user_id, row.token, row.authorized_at, row.used_at)
+        assert row.used_at is None
+
+        # Agota el presupuesto de canjes con un challenge inexistente
+        for _ in range(20):
+            result = await _exchange(client, "id-que-no-existe", _verifier())
+            assert result["status"] == status.HTTP_401_UNAUTHORIZED
+
+        # El canje VÁLIDO llega al límite → 429 antes de tocar la BD
+        blocked = await _exchange(client, challenge, verifier)
+        assert blocked["status"] == status.HTTP_429_TOO_MANY_REQUESTS
+        assert blocked["body"] == {
+            "error": "Rate limit exceeded: 20 per 1 minute"
+        }
+        assert verifier not in json.dumps(blocked["body"])
+
+        # La fila sigue exactamente igual (ni consumida ni mutada)
+        db_session.expire_all()
+        rows = (await db_session.execute(select(LoginChallenge))).scalars().all()
+        assert len(rows) == 1
+        row_after = (await db_session.execute(select(LoginChallenge).where(where))).scalar_one()
+        assert (row_after.user_id, row_after.token, row_after.authorized_at,
+                row_after.used_at) == authorized
+        assert row_after.used_at is None
+
+        # Nueva ventana (limiter.reset) → el canje correcto funciona: el 429
+        # no había consumido el challenge.
+        limiter.reset()
+        ok = await _exchange(client, challenge, verifier)
+        assert ok["status"] == status.HTTP_200_OK, ok["body"]
+        assert set(ok["body"].keys()) == {"access_token", "expires_in"}
