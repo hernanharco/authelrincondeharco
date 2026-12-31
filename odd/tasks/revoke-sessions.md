@@ -31,9 +31,11 @@ inactivar/bloquear; sesiones intactas al quitar de un tenant si quedan otros (y 
 
 | ID | Specs | Route | Task | Commit |
 |---|---|---|---|---|
-| T1 | S1, S5 | worker (backend) | Revalidación de membresía en `data_token` + tests. | — |
-| T2 | S2, S3, S4, S5 | worker (backend) | Revocación de sesiones en status/lock/último-tenant + `refresh` endurecido + tests. | — |
+| T1 | S1, S5 | worker (backend) | Revalidación de membresía en `data_token` + tests. | `08c1b38` |
+| T2 | S2, S3, S4, S5 | worker (backend) | Revocación de sesiones en status/lock/último-tenant + `refresh` endurecido + tests. | `08c1b38` |
 
 ## Log
 
 - **L1 (dueño, pedido, verbatim):** «si y se puede hacer para que no pase esto» — tras revocar a mano las 2 sesiones vivas de `user_id 10` y ver que al quitar del tenant quedaban sesiones sin revocar.
+
+- **L2 (T1 y T2 cerrados, commit `08c1b38`):** `data_token.py` revalida membresía del tenant (SUPERADMIN exento, 403 si no es miembro) antes de mintear; `UserUpdateService` revoca las sesiones activas al pasar a estado ≠ ACTIVE o lock=true (misma transacción, desbloquear/reactivar no las resucita); `MembershipService.remove_member` revoca solo si el usuario pierde su último tenant (no SUPERADMIN) y no toca las sesiones si le quedan otros; `refresh_session` rechaza (401) si no está activo, bloqueado o status ≠ ACTIVE. Suite: 472 passed, cobertura 89.40% (17 tests nuevos en `test_revoke_sessions.py`). Notas: la consulta de membresía usa `UserTenant.user_id == user.id` (Integer); la UPDATE de revocación está duplicada en los dos servicios; la rama se cambió sola una vez por otro proceso y se retomó.
