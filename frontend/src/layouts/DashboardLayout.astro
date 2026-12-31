@@ -3,6 +3,7 @@ export const prerender = false;
 import '../styles/global.css';
 import { SITE_TITLE } from '../config';
 import { apiUrl, ENDPOINTS } from '../config/api.config';
+import ToastHost from '../components/ui/ToastHost.svelte';
 
 interface Props {
   title: string;
@@ -205,6 +206,9 @@ if (pendingUsersCount === 0) {
         </div>
       </main>
     </div>
+
+    {/* Isla única de toasts (S1): escucha showToast() en cualquier página del panel */}
+    <ToastHost client:load />
 
     <button
       id="mobileMenuButton"
