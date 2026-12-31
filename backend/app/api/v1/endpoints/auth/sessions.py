@@ -40,6 +40,7 @@ from app.schemas.session import (
     SessionRefreshResponse,
 )
 from app.services.auth.TokenService import TokenService
+from app.types.enums import UserStatus
 
 router = APIRouter()
 
@@ -168,7 +169,16 @@ async def refresh_session(
 
     result = await db.execute(select(User).where(User.id == row.user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
+    # S4 (revoke-sessions): además de `is_active`, la cuenta debe estar
+    # desbloqueada y con status ACTIVE. Mismo criterio que el login
+    # (AuthService rechaza is_locked / inactivos): una cuenta bloqueada o
+    # inactiva no puede renovar su familia de sesiones.
+    if (
+        user is None
+        or not user.is_active
+        or user.is_locked
+        or user.status != UserStatus.ACTIVE
+    ):
         raise _UNAUTHORIZED
 
     # ── Rotación (S8) ──
