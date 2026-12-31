@@ -21,6 +21,7 @@ from app.models.base import Base
 import app.models  # noqa: E402 — registra modelos en Base.metadata
 from app.api.route import api_router
 from app.services.email.PendingRequestNotifier import PendingRequestNotifier
+from app.services.greetings.BirthdayNotifier import BirthdayNotifier
 
 logger = logging.getLogger("authCore.main")
 
@@ -28,6 +29,10 @@ logger = logging.getLogger("authCore.main")
 # La ventana de 1 h decide si toca enviar; este loop sólo garantiza que la
 # última solicitud de una ráfaga no quede sin avisar.
 PENDING_NOTIFICATION_CHECK_SECONDS = 600
+
+# Cadencia del saludo automático de cumpleaños (S4): chequeo al arrancar
+# y después cada hora, en Europe/Madrid (la zona rige dentro del notifier).
+BIRTHDAY_NOTIFICATION_CHECK_SECONDS = 3600
 
 
 async def _pending_request_notification_loop() -> None:
@@ -46,6 +51,25 @@ async def _pending_request_notification_loop() -> None:
                 "Falló el chequeo periódico de solicitudes pendientes",
                 exc_info=True,
             )
+
+
+async def _birthday_notification_loop() -> None:
+    """Saludo automático de cumpleaños: al arrancar y cada hora (S4).
+
+    El chequeo corre primero (arranque) y después duerme; cualquier fallo
+    se loguea sin tumbar la API, igual que el loop de pendientes. Al
+    apagar se cancela ordenadamente en `lifespan`.
+    """
+    while True:
+        try:
+            async with AsyncSessionLocal() as session:
+                await BirthdayNotifier(session).notify_if_due()
+        except Exception:  # noqa: BLE001 — un saludo nunca tumba la API
+            logger.error(
+                "Falló el chequeo periódico de cumpleaños",
+                exc_info=True,
+            )
+        await asyncio.sleep(BIRTHDAY_NOTIFICATION_CHECK_SECONDS)
 
 
 @asynccontextmanager
@@ -91,11 +115,16 @@ async def lifespan(app: FastAPI):
     print(f"--- Dominio de la aplicación: {settings.APP_DOMAIN} ---")
 
     notification_task = asyncio.create_task(_pending_request_notification_loop())
+    # Saludo de cumpleaños: chequeo inmediato al arrancar + cada hora.
+    birthday_task = asyncio.create_task(_birthday_notification_loop())
     yield
 
     notification_task.cancel()
     with suppress(asyncio.CancelledError):
         await notification_task
+    birthday_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await birthday_task
     await engine.dispose()
 
 

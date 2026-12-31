@@ -252,7 +252,8 @@ class UserUpdateService:
 
         # Solo permitir campos de perfil no sensibles
         # NOTA: CompanyProfile (Fase 2) tendrá empresa, CIF, dirección, IBAN, etc.
-        allowed_fields = ["avatar_url"]
+        # `birth_date` viaja en ProfileUpdate/UserResponse (S4, holiday-greetings).
+        allowed_fields = ["avatar_url", "birth_date"]
         filtered_data = {k: v for k, v in profile_data.items() if k in allowed_fields}
 
         return await self.user_repository.update(user_id, filtered_data)
