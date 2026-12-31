@@ -25,10 +25,10 @@ S7. **Tests y verificaciones**: backend pytest con `backend/tests/test_celebrati
 
 | ID | Specs | Route | Task | Commit |
 |---|---|---|---|---|
-| T1 | S1, S2 | worker (backend) | Modelo `Celebration` + migración/seed + schemas + router `/greetings` (listado, alta, tarjeta SVG pública) + tests. | — |
-| T2 | S3, S4 | worker (backend) | Plantilla y envío de correo de felicitación + broadcast `POST /{id}/send` + `birth_date`/`birthday_notified_at` + `BirthdayNotifier` + loop en lifespan + tests. | — |
-| T3 | S5 | worker (frontend) | Página `/dashboard/felicitaciones` (`GreetingsPanel.svelte`) + link en sidebar + config de endpoints + tests vitest. | — |
-| T4 | S6 | worker (frontend) | Campo fecha de nacimiento con guardado en `users/[id].astro`. | — |
+| T1 | S1, S2 | worker (backend) | Modelo `Celebration` + migración/seed + schemas + router `/greetings` (listado, alta, tarjeta SVG pública) + tests. | `e11a471`, `ad8e956`, `6c668dd` |
+| T2 | S3, S4 | worker (backend) | Plantilla y envío de correo de felicitación + broadcast `POST /{id}/send` + `birth_date`/`birthday_notified_at` + `BirthdayNotifier` + loop en lifespan + tests. | `ad8e956`, `fc5d9e6` |
+| T3 | S5 | worker (frontend) | Página `/dashboard/felicitaciones` (`GreetingsPanel.svelte`) + link en sidebar + config de endpoints + tests vitest. | `ebd4d5e` |
+| T4 | S6 | worker (frontend) | Campo fecha de nacimiento con guardado en `users/[id].astro`. | `4a6f6f3` |
 
 ## Log
 
@@ -39,3 +39,4 @@ S7. **Tests y verificaciones**: backend pytest con `backend/tests/test_celebrati
 - **L3 (dueño, respuestas de diseño, verbatim):** destinatarios: «Todos los usuarios activos» · WhatsApp: «Link wa.me con texto» · imagen: «Tarjeta SVG en código» · festividades: «Navidad, año nuevo y cumpleaños por ahora estos tres items, pero seria bueno tener una seccion para agregar mas festejos. pero por ahora esos tres».
 - **L4 (dueño, cumpleaños, verbatim):** «Automática por fecha».
 - **L5 (dueño, WhatsApp, verbatim):** «la parte de ws por ahora lo manejamos por wa.me para esto lo podemos manejar de esta forma» — WhatsApp queda solo con el link wa.me (sin WhatsApp Business API por ahora); el correo es el canal de envío masivo y no se duplica el mismo mensaje por ambos medios.
+- **L6 (implementación, 2026-12-31):** slices en `feat/holiday-greetings` (base `origin/main` fa213da, worktree aislado `.worktrees/holiday-greetings`): `ebd4d5e` panel + wa.me, `4a6f6f3` birth_date en ficha de usuario, `e11a471` catálogo + seed, `ad8e956` plantilla de correo + broadcast + tarjeta SVG, `6c668dd` endpoints `/greetings` + ruta, `fc5d9e6` cumpleaños automático + loop. Total ~3.123 líneas autoradas en 7 commits: supera el límite de 400 líneas por PR de AGENTS.md → al publicar hay que entregar como PRs apilados (skill `chained-pr`); pendiente decisión del dueño (push/PR no autorizados).
