@@ -1,7 +1,8 @@
 from typing import Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.services.user.UserService import UserService
 from app.api.v1.dependencies import get_user_service
+from app.core.ratelimit import _get_client_ip as get_client_ip
 from app.core.security import (
     get_current_active_user,
     get_current_admin_user,
@@ -149,21 +150,37 @@ async def delete_user(
 async def update_user_role(
     user_id: int,
     role_update: RoleUpdate,
+    request: Request,
     user_service: UserService = Depends(get_user_service),
     current_user: User = Depends(get_current_admin_user),
 ):
-    return await user_service.update_user_role(user_id, role_update.role, current_user)
+    """Cambia el rol global. `current_user` e IP viajan al servicio como
+    actor del evento de auditoría (admin-audit-log)."""
+    return await user_service.update_user_role(
+        user_id,
+        role_update.role,
+        current_user,
+        actor=current_user,
+        ip=get_client_ip(request),
+    )
 
 
 @router.patch("/{user_id}/status", response_model=UserResponse)
 async def update_user_status(
     user_id: int,
     status_update: StatusUpdate,
+    request: Request,
     user_service: UserService = Depends(get_user_service),
     current_user: User = Depends(get_current_admin_user),
 ):
+    """Cambia el estado de la cuenta. `current_user` e IP viajan al
+    servicio como actor del evento de auditoría (admin-audit-log)."""
     return await user_service.update_user_status(
-        user_id, status_update.status, current_user
+        user_id,
+        status_update.status,
+        current_user,
+        actor=current_user,
+        ip=get_client_ip(request),
     )
 
 
@@ -171,11 +188,18 @@ async def update_user_status(
 async def update_user_lock(
     user_id: int,
     lock_update: LockUpdate,
+    request: Request,
     user_service: UserService = Depends(get_user_service),
     current_user: User = Depends(get_current_admin_user),
 ):
+    """Bloquea/desbloquea una cuenta. `current_user` e IP viajan al
+    servicio como actor del evento de auditoría (admin-audit-log)."""
     return await user_service.update_user_lock(
-        user_id, lock_update.is_locked, current_user
+        user_id,
+        lock_update.is_locked,
+        current_user,
+        actor=current_user,
+        ip=get_client_ip(request),
     )
 
 

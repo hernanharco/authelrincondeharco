@@ -22,6 +22,7 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.user_tenant import UserTenant
 from app.schemas.user_tenant import UserTenantResponse as MembershipResponse
+from app.services.audit.AuditService import AuditService
 
 # Rol de la membresía creada automáticamente al aprobar (decisión L3 del doc).
 DEFAULT_MEMBERSHIP_ROLE = "USER"
@@ -32,6 +33,7 @@ class MembershipService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.audit_service = AuditService(db)
 
     async def assign_by_origin(self, user: User) -> Optional[UserTenant]:
         """
@@ -92,13 +94,23 @@ class MembershipService:
         )
 
     async def add_member(
-        self, tenant_id: str, user_id: int, role: str = "USER"
+        self,
+        tenant_id: str,
+        user_id: int,
+        role: str = "USER",
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> MembershipResponse:
         """
         Alta manual de membresía (respaldo cuando origin no matchea slug).
 
         Idempotente: si ya es miembro, devuelve la membresía existente sin
-        tocar su rol. 404 si el tenant o el usuario no existen.
+        tocar su rol (y sin evento de auditoría: no hubo cambio). 404 si el
+        tenant o el usuario no existen.
+
+        `actor`/`ip` (admin autenticado) alimentan el evento de auditoría;
+        sin actor (llamada interna) el evento queda como sistema (NULL).
         """
         tenant = await self.db.get(Tenant, tenant_id)
         if tenant is None:
@@ -134,6 +146,17 @@ class MembershipService:
             role=role,
         )
         self.db.add(membership)
+        # Evento en la MISMA transacción que el alta (S2): si el commit
+        # falla no queda evento; si la validación de arriba falló, nunca
+        # se llega acá.
+        await self.audit_service.record_event(
+            "membership.add",
+            actor=actor,
+            ip=ip,
+            target_user=user,
+            target_tenant=tenant,
+            details={"from": None, "to": role},
+        )
         await self.db.commit()
         await self.db.refresh(membership)
         response = self._response(membership)
@@ -141,10 +164,20 @@ class MembershipService:
         response.tenant_name = tenant.name
         return response
 
-    async def remove_member(self, tenant_id: str, user_id: int) -> MembershipResponse:
+    async def remove_member(
+        self,
+        tenant_id: str,
+        user_id: int,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
+    ) -> MembershipResponse:
         """
         Baja de membresía: solo la fila de user_tenants (no borra el usuario).
         404 si no hay tal membresía.
+
+        `actor`/`ip` alimentan el evento de auditoría; sin actor (llamada
+        interna) el evento queda como sistema (NULL).
         """
         result = await self.db.execute(
             select(UserTenant).where(
@@ -162,6 +195,19 @@ class MembershipService:
         # Snapshot antes de borrar: tras delete+commit el objeto queda
         # fuera de sesión (acceso a atributos → ObjectDeletedError).
         response = self._response(membership)
+        user = await self.db.get(User, user_id)
+        tenant = await self.db.get(Tenant, tenant_id)
+        # Evento en la MISMA transacción que la baja (S2): si el delete o
+        # el commit fallan no queda evento; si la validación falló, nunca
+        # se llega acá.
+        await self.audit_service.record_event(
+            "membership.remove",
+            actor=actor,
+            ip=ip,
+            target_user=user,
+            target_tenant=tenant,
+            details={"from": membership.role, "to": None},
+        )
         await self.db.delete(membership)
         await self.db.commit()
         return response

@@ -3,7 +3,7 @@ Endpoints de Tenants — CRUD completo.
 Todos los endpoints requieren rol SUPERADMIN o ADMIN.
 """
 from typing import List
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.models.user import User
 from app.schemas.tenant import (
@@ -18,6 +18,7 @@ from app.schemas.user_tenant import UserTenantResponse
 from app.services.tenant.TenantService import TenantService
 from app.services.membership.MembershipService import MembershipService
 from app.api.v1.dependencies import get_tenant_service, get_membership_service
+from app.core.ratelimit import _get_client_ip as get_client_ip
 from app.core.security import get_current_admin_user
 
 router = APIRouter()
@@ -69,15 +70,21 @@ async def list_tenant_users(
 async def add_tenant_member(
     tenant_id: str,
     data: TenantMemberAdd,
+    request: Request,
     membership_service: MembershipService = Depends(get_membership_service),
-    _current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """Alta manual de membresía usuario↔tenant (idempotente). Requiere ADMIN.
 
     Respaldo del vínculo automático por origin (approval-tenant-membership S3).
+    `current_user` e IP viajan al servicio como actor del evento de auditoría.
     """
     return await membership_service.add_member(
-        tenant_id=tenant_id, user_id=data.user_id, role=data.role
+        tenant_id=tenant_id,
+        user_id=data.user_id,
+        role=data.role,
+        actor=current_user,
+        ip=get_client_ip(request),
     )
 
 
@@ -85,11 +92,20 @@ async def add_tenant_member(
 async def remove_tenant_member(
     tenant_id: str,
     user_id: int,
+    request: Request,
     membership_service: MembershipService = Depends(get_membership_service),
-    _current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
-    """Baja de membresía: solo quita la relación, no borra el usuario. Requiere ADMIN."""
-    return await membership_service.remove_member(tenant_id=tenant_id, user_id=user_id)
+    """Baja de membresía: solo quita la relación, no borra el usuario. Requiere ADMIN.
+
+    `current_user` e IP viajan al servicio como actor del evento de auditoría.
+    """
+    return await membership_service.remove_member(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        actor=current_user,
+        ip=get_client_ip(request),
+    )
 
 
 @router.get("/{tenant_id}", response_model=TenantResponse)

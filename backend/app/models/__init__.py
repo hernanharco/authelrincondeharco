@@ -3,6 +3,7 @@ Modelos de datos — registrados aquí para que Base.metadata los conozca.
 Importar este módulo en main.py antes de create_all() asegura que
 todas las tablas se creen correctamente.
 """
+from app.models.audit_event import AuditEvent
 from app.models.company_profile import CompanyProfile
 from app.models.module import Module
 from app.models.tenant import Tenant
@@ -12,6 +13,7 @@ from app.models.user_session import UserSession
 from app.models.user_tenant import UserTenant
 
 __all__ = [
+    "AuditEvent",
     "User",
     "CompanyProfile",
     "Tenant",
