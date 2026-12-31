@@ -32,9 +32,11 @@ toast en éxito y error sin romper sus tests actuales. `pnpm test:run` verde y `
 
 | ID | Specs | Route | Task | Commit |
 |---|---|---|---|---|
-| T1 | S1, S3 | worker (frontend) | `ToastHost.svelte` + `lib/toast.ts` + montaje en `DashboardLayout.astro` + tests de host/helper. | — |
-| T2 | S2, S3 | worker (frontend) | Cablear `showToast` en las acciones listadas (éxito y error, sin `alert`) + tests de componentes tocados. | — |
+| T1 | S1, S3 | worker (frontend) | `ToastHost.svelte` + `lib/toast.ts` + montaje en `DashboardLayout.astro` + tests de host/helper. | `627129a` |
+| T2 | S2, S3 | worker (frontend) | Cablear `showToast` en las acciones listadas (éxito y error, sin `alert`) + tests de componentes tocados. | `5dec9ad` |
 
 ## Log
 
 - **L1 (dueño, pedido original, verbatim):** «verificado quedo genial. algo que falta es un toad que avise cuando se da guardar se presiona los botones».
+
+- **L2 (T1 y T2 cerrados, 2026-12-31):** `627129a` (ToastHost + helper + montaje en el layout, 9 tests) y `5dec9ad` (toasts en miembros del tenant, guardar perfil, aprobar/rechazar pendientes, rol/estado/lock y toggles de módulo/proveedor; reload diferido 600 ms para que el toast se vea; sin `alert()` en esos archivos). Frontend: 165 tests + build ok. De paso se arregló un bug preexistente en `manage.astro`: su `<script define:vars>` se emitía como script clásico con `import.meta.env` → SyntaxError en parseo y los toggles no corrían; al pasarlo a script bundleado ahora funcionan.
