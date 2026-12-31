@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.models.celebration import Celebration
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.services.email.approval_email_template import (
@@ -23,11 +24,17 @@ from app.services.email.approval_email_template import (
     approval_subject,
     approval_text,
 )
+from app.services.email.greeting_email_template import (
+    greeting_html,
+    greeting_subject,
+    greeting_text,
+)
 from app.services.email.pending_request_email_template import (
     pending_request_html,
     pending_request_subject,
     pending_request_text,
 )
+from app.services.greetings.greeting_card import card_url
 
 logger = logging.getLogger(__name__)
 
@@ -161,5 +168,60 @@ class EmailService:
             "Aviso de %s solicitud(es) pendiente(s) enviado a %s",
             len(requests),
             ", ".join(recipients),
+        )
+        return True
+
+    async def send_greeting_email(self, user: User, celebration: Celebration) -> bool:
+        """
+        Envía la felicitación de una festividad a un usuario (S3).
+
+        Mismo contrato fail-open que el resto de los correos:
+        - Sin RESEND_API_KEY o sin email en el usuario: se loguea y se
+          omite (False), sin ninguna llamada HTTP.
+        - Aceptado por Resend → True.
+        - Fallo de red/HTTP → se propaga `httpx.HTTPError`; el caller
+          (broadcast o BirthdayNotifier) decide (fail-open por usuario).
+        """
+        if not settings.resend_api_key:
+            logger.warning(
+                "RESEND_API_KEY sin configurar: felicitación '%s' al user %s "
+                "omitida",
+                celebration.slug,
+                user.id,
+            )
+            return False
+        if not user.email:
+            logger.warning(
+                "user %s sin email: felicitación '%s' omitida",
+                user.id,
+                celebration.slug,
+            )
+            return False
+
+        tarjeta = card_url(celebration.slug)
+        payload = {
+            "from": settings.emails_from,
+            "to": [user.email],
+            "subject": greeting_subject(celebration.name),
+            "html": greeting_html(
+                user.full_name or user.username, celebration.message, tarjeta
+            ),
+            "text": greeting_text(
+                user.full_name or user.username, celebration.message, tarjeta
+            ),
+        }
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                RESEND_API_URL,
+                headers={"Authorization": f"Bearer {settings.resend_api_key}"},
+                json=payload,
+            )
+        response.raise_for_status()
+        logger.info(
+            "Felicitación '%s' enviada a user %s (%s)",
+            celebration.slug,
+            user.id,
+            user.email,
         )
         return True
