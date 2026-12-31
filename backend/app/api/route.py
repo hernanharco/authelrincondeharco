@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     tenant_modules,
     user_tenants,
     audit,
+    greetings,
 )
 
 api_router = APIRouter()
@@ -24,3 +25,4 @@ api_router.include_router(modules.router, prefix="/modules", tags=["modules"])
 api_router.include_router(tenant_modules.router, prefix="/tenant-modules", tags=["tenant-modules"])
 api_router.include_router(user_tenants.router, prefix="/users", tags=["user-tenants"])
 api_router.include_router(audit.router, prefix="/audit", tags=["audit"])
+api_router.include_router(greetings.router, prefix="/greetings", tags=["greetings"])
