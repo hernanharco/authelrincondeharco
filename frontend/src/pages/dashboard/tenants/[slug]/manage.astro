@@ -196,7 +196,21 @@ const MODULE_PROVIDERS: Record<string, string[]> = {
 	<!-- Hidden data for client-side script -->
 	<script id="tenant-modules-data" type="application/json" set:html={JSON.stringify(tenantModules)} />
 
-	<script define:vars={{ tenantId: tenant?.id }}>
+	<script>
+		import { showToast } from '../../../../lib/toast';
+
+		// Detalle del backend cuando existe; si no, el mensaje genérico en español.
+		async function apiError(res: Response, fallback: string): Promise<Error> {
+			const body = await res.json().catch(() => null);
+			return new Error(typeof body?.detail === 'string' && body.detail ? body.detail : fallback);
+		}
+
+		// Toast de error: detalle del backend si lo hay (errores de API), si no el fallback.
+		function toastError(err: unknown, fallback: string): void {
+			const detail = err instanceof TypeError ? '' : err instanceof Error ? err.message : '';
+			showToast(detail || fallback, 'error');
+		}
+
 		// Parse tenant modules from the page
 		const tenantModulesEl = document.getElementById('tenant-modules-data');
 		const tenantModules = tenantModulesEl ? JSON.parse(tenantModulesEl.textContent || '[]') : [];
@@ -221,7 +235,7 @@ const MODULE_PROVIDERS: Record<string, string[]> = {
 							method: 'DELETE',
 							headers: { Authorization: `Bearer ${token}` },
 						});
-						if (!res.ok) throw new Error('Failed to remove module');
+						if (!res.ok) throw await apiError(res, 'Error al actualizar módulo');
 					} else {
 						// Turn ON — create or update assignment
 						const existing = tenantModules.find(m => m.module_id === moduleId);
@@ -232,7 +246,7 @@ const MODULE_PROVIDERS: Record<string, string[]> = {
 								headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 								body: JSON.stringify({ is_active: true }),
 							});
-							if (!res.ok) throw new Error('Failed to update module');
+							if (!res.ok) throw await apiError(res, 'Error al actualizar módulo');
 						} else {
 							// Create new
 							const res = await fetch(`${backendUrl}/api/v1/tenant-modules/tenants/${tenantId}/modules`, {
@@ -240,15 +254,16 @@ const MODULE_PROVIDERS: Record<string, string[]> = {
 								headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 								body: JSON.stringify({ module_id: moduleId, is_active: true, settings: {} }),
 							});
-							if (!res.ok) throw new Error('Failed to assign module');
+							if (!res.ok) throw await apiError(res, 'Error al actualizar módulo');
 						}
 					}
 
-					// Reload page to reflect changes
-					window.location.reload();
+					showToast(isCurrentlyActive ? 'Módulo desactivado' : 'Módulo activado', 'success');
+					// Recarga diferida para que el toast de éxito se vea antes de pintar los cambios.
+					setTimeout(() => window.location.reload(), 600);
 				} catch (err) {
 					console.error(err);
-					alert('Error al actualizar módulo');
+					toastError(err, 'Error al actualizar módulo');
 					btn.disabled = false;
 				}
 			});
@@ -288,13 +303,14 @@ const MODULE_PROVIDERS: Record<string, string[]> = {
 						}),
 					});
 
-					if (!res.ok) throw new Error('Failed to update provider');
+					if (!res.ok) throw await apiError(res, 'Error al actualizar proveedor');
 
-					// Reload to reflect changes
-					window.location.reload();
+					showToast(isCurrentlyEnabled ? 'Proveedor desactivado' : 'Proveedor activado', 'success');
+					// Recarga diferida para que el toast de éxito se vea antes de pintar los cambios.
+					setTimeout(() => window.location.reload(), 600);
 				} catch (err) {
 					console.error(err);
-					alert('Error al actualizar proveedor');
+					toastError(err, 'Error al actualizar proveedor');
 					btn.disabled = false;
 				}
 			});

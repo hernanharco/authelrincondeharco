@@ -167,6 +167,7 @@ function formatRequestLocation(user: any): string {
 
   <script>
     import { BACKEND_URL, ENDPOINTS } from '@config/api.config';
+    import { showToast } from '../../../lib/toast';
 
     async function handleUserAction(userId: string, newStatus: string) {
       const container = document.getElementById('pending-users-container');
@@ -181,13 +182,15 @@ function formatRequestLocation(user: any): string {
           body: JSON.stringify({ status: newStatus }),
         });
         if (response.ok) {
-          window.location.reload();
+          showToast(newStatus === 'ACTIVE' ? 'Usuario aprobado' : 'Usuario rechazado', 'success');
+          // Recarga diferida para que el toast de éxito se vea antes de pintar la lista nueva.
+          setTimeout(() => window.location.reload(), 600);
         } else {
-          const err = await response.json();
-          alert(err.detail || 'Error en la operación');
+          const err = await response.json().catch(() => ({}));
+          showToast(typeof err.detail === 'string' ? err.detail : 'Error en la operación', 'error');
         }
       } catch (err) {
-        alert('Error de conexión');
+        showToast('Error de conexión', 'error');
       }
     }
 

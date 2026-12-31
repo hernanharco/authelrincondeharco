@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { apiUrl, ENDPOINTS } from '../../config/api.config';
+  import { showToast } from '../../lib/toast';
   import PhoneInput from './PhoneInput.svelte';
 
   interface Props {
@@ -87,16 +88,19 @@
       if (res.ok) {
         profileExists = true;
         success = 'Perfil de empresa guardado correctamente';
+        showToast(success, 'success');
         setTimeout(() => (success = null), 3000);
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         error = data.detail || 'Error al guardar el perfil';
+        showToast(error, 'error');
       }
     } catch (e) {
       console.error('Error al guardar perfil empresa:', e);
       error = e instanceof TypeError
         ? 'Error de conexión con el servidor — ¿está el backend corriendo?'
         : `Error inesperado: ${e}`;
+      showToast(error, 'error');
     } finally {
       saving = false;
     }

@@ -28,6 +28,7 @@
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import TenantMembers from '../../src/components/dashboard/TenantMembers.svelte';
+import { TOAST_EVENT } from '../../src/lib/toast';
 
 type TenantMember = {
   id: number;
@@ -246,5 +247,92 @@ describe('TenantMembers — baja (DELETE)', () => {
       expect(screen.getAllByText(/boom/).length).toBeGreaterThan(0);
     });
     expect(screen.getByText('alice')).toBeInTheDocument();
+  });
+});
+
+describe('TenantMembers — toasts (S2 — panel-toasts)', () => {
+  let offToast: (() => void) | null = null;
+
+  /** Escucha `authcore:toast` en window y devuelve los eventos recibidos. */
+  function collectToasts(): CustomEvent<{ message: string; type: string }>[] {
+    const events: CustomEvent<{ message: string; type: string }>[] = [];
+    const onToast = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener(TOAST_EVENT, onToast);
+    offToast = () => window.removeEventListener(TOAST_EVENT, onToast);
+    return events;
+  }
+
+  afterEach(() => {
+    offToast?.();
+    offToast = null;
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('con un POST correcto despacha un toast de éxito', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okResponse({ id: 'm-1', user_id: '2', tenant_id: TENANT_ID, role: 'USER' }))
+      .mockResolvedValueOnce(okResponse([alice]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const toasts = collectToasts();
+    render(TenantMembers, { props: baseProps() });
+
+    await fireEvent.change(screen.getByLabelText('Usuario'), { target: { value: '2' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Asignar' }));
+
+    await waitFor(() => expect(toasts).toHaveLength(1));
+    expect(toasts[0].type).toBe(TOAST_EVENT);
+    expect(toasts[0].detail).toEqual({
+      message: 'Miembro agregado correctamente',
+      type: 'success',
+    });
+  });
+
+  it('con un POST fallido despacha un toast de error con el detalle del backend', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(failResponse(404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const toasts = collectToasts();
+    render(TenantMembers, { props: baseProps() });
+
+    await fireEvent.change(screen.getByLabelText('Usuario'), { target: { value: '2' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Asignar' }));
+
+    await waitFor(() => expect(toasts).toHaveLength(1));
+    expect(toasts[0].detail).toEqual({ message: 'boom', type: 'error' });
+  });
+
+  it('con un DELETE correcto despacha un toast de éxito', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okResponse({ id: 'm-1', user_id: '1', tenant_id: TENANT_ID, role: 'ADMIN' }))
+      .mockResolvedValueOnce(okResponse([]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const toasts = collectToasts();
+    render(TenantMembers, { props: baseProps() });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Quitar a alice' }));
+
+    await waitFor(() => expect(toasts).toHaveLength(1));
+    expect(toasts[0].detail).toEqual({
+      message: 'Miembro quitado correctamente',
+      type: 'success',
+    });
+  });
+
+  it('con un DELETE fallido despacha un toast de error con el detalle del backend', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(failResponse(404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const toasts = collectToasts();
+    render(TenantMembers, { props: baseProps() });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Quitar a alice' }));
+
+    await waitFor(() => expect(toasts).toHaveLength(1));
+    expect(toasts[0].detail).toEqual({ message: 'boom', type: 'error' });
   });
 });

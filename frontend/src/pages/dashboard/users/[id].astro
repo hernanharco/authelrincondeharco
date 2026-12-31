@@ -210,6 +210,7 @@ function formatDate(d: string) {
 
   <script>
   import { BACKEND_URL, ENDPOINTS } from '@config/api.config';
+  import { showToast } from '../../../lib/toast';
 
   // 1. Tipamos la función para eliminar los errores 7006
   async function updateUser(endpoint: string, body: Record<string, any>) {
@@ -232,13 +233,16 @@ function formatDate(d: string) {
       });
 
       if (res.ok) {
-        window.location.reload();
+        showToast('Usuario actualizado correctamente', 'success');
+        // Recarga diferida para que el toast de éxito se vea antes de pintar la ficha nueva.
+        setTimeout(() => window.location.reload(), 600);
       } else {
-        const err = await res.json();
-        alert(err.detail || 'Error en la operación');
+        const err = await res.json().catch(() => ({}));
+        showToast(typeof err.detail === 'string' ? err.detail : 'Error en la operación', 'error');
       }
     } catch (error) {
       console.error('❌ Error de red:', error);
+      showToast('Error de conexión', 'error');
     }
   }
 
