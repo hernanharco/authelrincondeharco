@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from jose import JWTError, jwt
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
@@ -31,8 +31,9 @@ from app.core.security import (
 )
 from app.db.session import get_db
 from app.interfaces.auth.ITokenService import ITokenService
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.user_session import UserSession
+from app.models.user_tenant import UserTenant
 from app.schemas.auth import TokenResponse
 
 # ── Vida del data token ────────────────────────────────────────────────────
@@ -128,6 +129,32 @@ async def data_token(
         )
         await db.commit()
 
+    # ── Revalidación de membresía del tenant (S1, revoke-sessions) ──
+    # Si el hub JWT trae claim `tenant`, el usuario debe seguir con acceso
+    # a ese tenant: SUPERADMIN siempre; el resto, con fila en `user_tenants`
+    # (mismo criterio que /users/select-tenant). Se comprueba ANTES de
+    # mintear: sin membresía no se emite NINGÚN data token (403), aunque el
+    # JWT siga vigente y la sesión `sid` esté viva. Los hubs SIN claim
+    # tenant no se revalidan (A11).
+    tenant_claim = hub_claims.get("tenant")
+    has_tenant_claim = (
+        isinstance(tenant_claim, dict) and tenant_claim.get("id") is not None
+    )
+    if has_tenant_claim and user.role != UserRole.SUPERADMIN:
+        membership = await db.execute(
+            select(UserTenant.id)
+            .where(
+                UserTenant.user_id == user.id,
+                UserTenant.tenant_id == tenant_claim["id"],
+            )
+            .limit(1)
+        )
+        if membership.first() is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No tienes acceso a este tenant",
+            )
+
     # ── Claims mínimos: identidad mínima + rol Postgres literal ──
     token_data: dict[str, object] = {
         "sub": str(user.id),
@@ -147,8 +174,7 @@ async def data_token(
     # tenant → el RLS de la spoke no matcheaba → 0 filas sin error.
     # Tampoco se resuelve la membresía a ciegas: un usuario con varias
     # membresías sería ambiguo, y eso lo decide la spoke (A11).
-    tenant_claim = hub_claims.get("tenant")
-    if isinstance(tenant_claim, dict) and tenant_claim.get("id") is not None:
+    if has_tenant_claim:
         token_data["tenant"] = {
             "id": tenant_claim["id"],
             "slug": tenant_claim.get("slug"),

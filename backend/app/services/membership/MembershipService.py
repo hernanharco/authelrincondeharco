@@ -12,17 +12,20 @@ Decisiones de la feature approval-tenant-membership (odd/tasks/):
   None y el usuario queda pendiente de asignación manual (S5).
 """
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.models.user_session import UserSession
 from app.models.user_tenant import UserTenant
 from app.schemas.user_tenant import UserTenantResponse as MembershipResponse
 from app.services.audit.AuditService import AuditService
+from app.types.enums import UserRole
 
 # Rol de la membresía creada automáticamente al aprobar (decisión L3 del doc).
 DEFAULT_MEMBERSHIP_ROLE = "USER"
@@ -209,5 +212,31 @@ class MembershipService:
             details={"from": membership.role, "to": None},
         )
         await self.db.delete(membership)
+        # ── Último tenant (S3, revoke-sessions) ────────────────────
+        # El delete va primero y el flush lo deja en la MISMA transacción
+        # (con él viajan también el evento de auditoría y este UPDATE); el
+        # recuento posterior ya no incluye la membresía borrada. Si quedan
+        # otras membresías NO se revoca nada: la sesión es del hub,
+        # multi-tenant, y el acceso al tenant lo corta S1 en data-token.
+        # SUPERADMIN conserva sus sesiones aunque sea su última membresía.
+        await self.db.flush()
+        if user is not None and user.role != UserRole.SUPERADMIN:
+            remaining = (
+                await self.db.execute(
+                    select(func.count())
+                    .select_from(UserTenant)
+                    .where(UserTenant.user_id == user_id)
+                )
+            ).scalar_one()
+            if remaining == 0:
+                await self.db.execute(
+                    update(UserSession)
+                    .where(
+                        UserSession.user_id == user_id,
+                        UserSession.revoked_at.is_(None),
+                        UserSession.expires_at > datetime.now(timezone.utc),
+                    )
+                    .values(revoked_at=func.now())
+                )
         await self.db.commit()
         return response

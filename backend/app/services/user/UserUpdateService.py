@@ -3,11 +3,15 @@ Servicio de Actualización de Usuarios - Principio de Responsabilidad Única
 """
 
 from typing import Dict, Any, Optional
+from datetime import datetime, timezone
 import logging
 
 from fastapi import HTTPException, status
+from sqlalchemy import update
+from sqlalchemy.sql import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.user import User
+from app.models.user_session import UserSession
 from app.types.enums import UserRole, UserStatus
 from app.core.security import get_password_hash
 from app.interfaces.user.IUserRepository import IUserRepository
@@ -120,6 +124,25 @@ class UserUpdateService:
 
         return updated
 
+    async def _revoke_active_sessions(self, user_id: int) -> None:
+        """Revoca todas las sesiones activas del usuario (S2, revoke-sessions).
+
+        Solo las vigentes (`revoked_at IS NULL` y `expires_at > now()`).
+        Se ejecuta ANTES de `user_repository.update` (que hace commit) para
+        que el UPDATE de sesiones, el cambio de usuario y el evento de
+        auditoría viajen en la MISMA transacción. Desbloquear o reactivar
+        NO resucita nada: hay que loguearse de nuevo.
+        """
+        await self.db.execute(
+            update(UserSession)
+            .where(
+                UserSession.user_id == user_id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > datetime.now(timezone.utc),
+            )
+            .values(revoked_at=func.now())
+        )
+
     async def update_user_status(
         self,
         user_id: int,
@@ -161,6 +184,11 @@ class UserUpdateService:
             target_user=user,
             details={"from": previous_status.value, "to": new_status.value},
         )
+
+        # Revocación de sesiones (S2): solo al salir de ACTIVE. Reactivar
+        # no resucita las sesiones revocadas (hay que volver a loguearse).
+        if new_status != UserStatus.ACTIVE:
+            await self._revoke_active_sessions(user_id)
 
         updated = await self.user_repository.update(user_id, update_data)
 
@@ -221,6 +249,11 @@ class UserUpdateService:
             target_user=user,
             details={"from": user.is_locked, "to": is_locked},
         )
+
+        # Revocación de sesiones (S2): solo al bloquear. Desbloquear NO
+        # resucita las sesiones revocadas (hay que volver a loguearse).
+        if is_locked:
+            await self._revoke_active_sessions(user_id)
 
         return await self.user_repository.update(user_id, {"is_locked": is_locked})
 
