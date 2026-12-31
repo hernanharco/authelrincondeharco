@@ -1,0 +1,17 @@
+---
+export const prerender = false;
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+import GreetingsPanel from '../../../components/dashboard/GreetingsPanel.svelte';
+
+// Obtener token de autenticación (mismo patrón que users/index.astro)
+const token = Astro.cookies.get('access_token')?.value;
+if (!token) {
+  return Astro.redirect('/login');
+}
+---
+
+<DashboardLayout title="Felicitaciones">
+  <main class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <GreetingsPanel client:load {token} />
+  </main>
+</DashboardLayout>
