@@ -64,6 +64,8 @@ export const ENDPOINTS = {
     send: (id: number | string) => `/api/v1/greetings/celebrations/${id}/send`,
     // Tarjeta SVG pública (sin auth): se sirve con publicApiUrl.
     card: (slug: string) => `/api/v1/greetings/card/${slug}.svg`,
+    // Página HTML pública con meta OG (miniatura de WhatsApp) — S8.
+    share: (slug: string) => `/api/v1/greetings/share/${slug}`,
   },
   audit: {
     // GET /api/v1/audit/events (S3): solo admin; filtros/paginación como query.
