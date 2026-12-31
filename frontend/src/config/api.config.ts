@@ -58,6 +58,18 @@ export const ENDPOINTS = {
     list: '/api/v1/modules/',
     byId: (id: string) => `/api/v1/modules/${id}`,
   },
+  audit: {
+    // GET /api/v1/audit/events (S3): solo admin; filtros/paginación como query.
+    // Los params vacíos se omiten; limit lo pone la página (50, default del backend).
+    events: (params: Record<string, string | number | undefined> = {}) => {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(params)) {
+        if (value !== undefined && value !== '') query.set(key, String(value));
+      }
+      const qs = query.toString();
+      return `/api/v1/audit/events${qs ? `?${qs}` : ''}`;
+    },
+  },
 };
 
 export const apiUrl = (path: string) => `${BACKEND_URL}${path}`;
