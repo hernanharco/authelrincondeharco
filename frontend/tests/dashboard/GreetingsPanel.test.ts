@@ -16,7 +16,7 @@
  * que tests/pages/login.test.ts y actividad.test.ts), así que se testea el
  * componente que cablea toda la lógica de S5.
  */
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import GreetingsPanel from '../../src/components/dashboard/GreetingsPanel.svelte';
 import { TOAST_EVENT } from '../../src/lib/toast';
@@ -116,19 +116,47 @@ describe('GreetingsPanel — S5', () => {
     });
   });
 
-  it('el link «Compartir por WhatsApp» lleva mensaje + url de tarjeta codificados y abre en pestaña nueva', async () => {
+  it('el link «Compartir por WhatsApp» lleva mensaje + url de la página share codificados y abre en pestaña nueva', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse([NAVIDAD]));
     vi.stubGlobal('fetch', fetchMock);
 
     await renderPanel(fetchMock);
 
     const link = screen.getByRole('link', { name: /Compartir por WhatsApp/ }) as HTMLAnchorElement;
-    const cardUrl = publicApiUrl('/api/v1/greetings/card/navidad.svg');
+    const shareUrl = publicApiUrl('/api/v1/greetings/share/navidad');
     expect(link).toHaveAttribute(
       'href',
-      `https://wa.me/?text=${encodeURIComponent(`${NAVIDAD.message} ${cardUrl}`)}`,
+      `https://wa.me/?text=${encodeURIComponent(`${NAVIDAD.message} ${shareUrl}`)}`,
     );
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('al hacer clic en la miniatura abre la tarjeta en grande y se cierra con «Cerrar» o Escape', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([NAVIDAD]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await renderPanel(fetchMock);
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Ver tarjeta de Navidad en grande' }),
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Tarjeta de Navidad en grande' });
+    expect(within(dialog).getByAltText('Tarjeta de Navidad en grande')).toHaveAttribute(
+      'src',
+      publicApiUrl('/api/v1/greetings/card/navidad.svg'),
+    );
+
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Reabrir y cerrar con Escape
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Ver tarjeta de Navidad en grande' }),
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('«Enviar por email» (solo festividades con fecha) hace POST al send y avisa con los contadores', async () => {

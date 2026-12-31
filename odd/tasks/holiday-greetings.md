@@ -19,6 +19,10 @@ S5. **Sección Felicitaciones en el panel** («tener un boton que si queremos en
 
 S6. **Fecha de nacimiento editable en la ficha de usuario**: en `frontend/src/pages/dashboard/users/[id].astro`, un campo fecha de nacimiento (`input type="date"`) con botón «Guardar» que hace `PATCH /users/{id}/profile` con `{ birth_date }` usando el patrón de toasts y recarga diferida ya instalado; el valor actual viene de `UserResponse.birth_date`.
 
+S8. **Miniatura de WhatsApp** («me imaginaba que la miniatura hiba aparece aqui en el ws no solo el enlace»): el enlace que arma el botón de WhatsApp (`wa.me`) es la página HTML pública `GET /api/v1/greetings/share/{slug}` (sin auth) con meta Open Graph/Twitter (`og:title`, `og:description` = mensaje, `og:image` = PNG 1200x630 en `GET /api/v1/greetings/card/{slug}.png` con `og:image:width` 1200 y `og:image:height` 630, `og:url`, `og:type`, `twitter:card=summary_large_image`) para que WhatsApp muestre la miniatura de la tarjeta; la página muestra la tarjeta grande y al hacer clic la abre a tamaño completo. `GET /api/v1/greetings/card/{slug}.png` es público, responde 200 `image/png` con la misma tarjeta (paleta y arte de la misma semilla que el SVG) generada en código con Pillow (`pillow` en `backend/pyproject.toml`), y 404 si el slug no existe o está inactivo. El endpoint SVG del correo y su URL no cambian. La marca RINCOM.ES de la página share (hotspot sobre la tarjeta) y la tarjeta del correo enlazan a `https://www.rincom.es` («si en la imagen se da en RINCOM.ES que lleve a la pagina»).
+
+S9. **Ver la tarjeta en grande en el panel** («tambien, cuando le demos click a la imagen que se pueda ver grande»): en `GreetingsPanel.svelte` la miniatura de cada festividad es clicable y abre un visor modal (overlay oscuro, `role="dialog"` con la tarjeta grande) que se cierra con botón «Cerrar», clic en el overlay o Escape.
+
 S7. **Tests y verificaciones**: backend pytest con `backend/tests/test_celebrations_endpoints.py`, `backend/tests/test_greeting_email.py` y `backend/tests/test_birthday_notifier.py` cubriendo cada regla de S1-S4 (status, cuerpo, que un rechazo no escribe en la base, que cada usuario recibe lo que le toca, idempotencia anual, fail-open). Suite completa verde (`cd backend && python -m pytest`) con gate de cobertura ≥80. Frontend vitest con `frontend/tests/dashboard/GreetingsPanel.test.ts` cubriendo S5 (lista, link wa.me con texto codificado, botón email con fetch + toast, alta de festejo con toast); `pnpm test:run` y `pnpm build` verdes.
 
 ## Tasks
@@ -29,6 +33,8 @@ S7. **Tests y verificaciones**: backend pytest con `backend/tests/test_celebrati
 | T2 | S3, S4 | worker (backend) | Plantilla y envío de correo de felicitación + broadcast `POST /{id}/send` + `birth_date`/`birthday_notified_at` + `BirthdayNotifier` + loop en lifespan + tests. | `ad8e956`, `fc5d9e6` |
 | T3 | S5 | worker (frontend) | Página `/dashboard/felicitaciones` (`GreetingsPanel.svelte`) + link en sidebar + config de endpoints + tests vitest. | `ebd4d5e` |
 | T4 | S6 | worker (frontend) | Campo fecha de nacimiento con guardado en `users/[id].astro`. | `4a6f6f3` |
+| T5 | S8 | inline (backend) | Página share con meta OG + endpoint PNG 1200x630 con Pillow + dependencia `pillow` + tests. | — |
+| T6 | S8, S9 | inline (frontend) | wa.me apunta a la página share + lightbox modal de la tarjeta en el panel + tests. | — |
 
 ## Log
 
@@ -39,4 +45,7 @@ S7. **Tests y verificaciones**: backend pytest con `backend/tests/test_celebrati
 - **L3 (dueño, respuestas de diseño, verbatim):** destinatarios: «Todos los usuarios activos» · WhatsApp: «Link wa.me con texto» · imagen: «Tarjeta SVG en código» · festividades: «Navidad, año nuevo y cumpleaños por ahora estos tres items, pero seria bueno tener una seccion para agregar mas festejos. pero por ahora esos tres».
 - **L4 (dueño, cumpleaños, verbatim):** «Automática por fecha».
 - **L5 (dueño, WhatsApp, verbatim):** «la parte de ws por ahora lo manejamos por wa.me para esto lo podemos manejar de esta forma» — WhatsApp queda solo con el link wa.me (sin WhatsApp Business API por ahora); el correo es el canal de envío masivo y no se duplica el mismo mensaje por ambos medios.
+- **L7 (dueño, miniatura WhatsApp, verbatim):** «me imaginaba que la miniatura hiba aparece aqui en el ws no solo el enlace».
+- **L8 (dueño, ver en grande, verbatim):** «tambien, cuando le demos click a la imagen que se pueda ver grande».
+- **L9 (dueño, marca enlazada, verbatim):** «si en la imagen se da en [logo RINCOM.ES] que lleve a la pagina».
 - **L6 (implementación, 2026-12-31):** slices en `feat/holiday-greetings` (base `origin/main` fa213da, worktree aislado `.worktrees/holiday-greetings`): `ebd4d5e` panel + wa.me, `4a6f6f3` birth_date en ficha de usuario, `e11a471` catálogo + seed, `ad8e956` plantilla de correo + broadcast + tarjeta SVG, `6c668dd` endpoints `/greetings` + ruta, `fc5d9e6` cumpleaños automático + loop. Total ~3.123 líneas autoradas en 7 commits: supera el límite de 400 líneas por PR de AGENTS.md → al publicar hay que entregar como PRs apilados (skill `chained-pr`); pendiente decisión del dueño (push/PR no autorizados).

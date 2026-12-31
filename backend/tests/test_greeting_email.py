@@ -439,3 +439,14 @@ class TestBroadcastEndpoint:
             "skipped": 3,
             "failed": 0,
         }
+
+
+class TestGreetingCardBrandLink:
+    def test_html_wraps_card_image_in_brand_link(self):
+        """S8: la tarjeta del correo enlaza a la página de la marca."""
+        html = greeting_html(
+            "Ana", "¡Feliz Navidad!", "https://api.example.com/card/navidad.svg"
+        )
+        idx = html.index('<img src="https://api.example.com/card/navidad.svg"')
+        before = html[:idx]
+        assert before.rfind('<a href="https://www.rincom.es"') > before.rfind("</a>")

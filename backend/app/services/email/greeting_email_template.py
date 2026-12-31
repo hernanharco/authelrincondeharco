@@ -33,6 +33,7 @@ def greeting_html(full_name: str, message: str, card_url: str) -> str:
     name = escape(full_name)
     body = escape(message)
     img_src = escape(card_url, quote=True)
+    brand_href = escape(BRAND_URL, quote=True)
     return f"""<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -54,7 +55,9 @@ def greeting_html(full_name: str, message: str, card_url: str) -> str:
               <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0;">
                 <tr>
                   <td>
-                    <img src="{img_src}" alt="Felicitación" width="536" style="display:block;width:100%;max-width:536px;height:auto;border-radius:12px;border:0;">
+                    <a href="{brand_href}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:block;">
+                      <img src="{img_src}" alt="Felicitación" width="536" style="display:block;width:100%;max-width:536px;height:auto;border-radius:12px;border:0;">
+                    </a>
                   </td>
                 </tr>
               </table>

@@ -7,11 +7,16 @@ Endpoints de felicitaciones (holiday-greetings, S1-S3).
   404 si no existe, 400 si es la de cumpleaños; {total,sent,skipped,failed}).
 - GET  /greetings/card/{slug}.svg     — tarjeta SVG pública para clientes
   de correo (200 image/svg+xml; charset=utf-8, 404 si no existe o inactiva).
+- GET  /greetings/card/{slug}.png     — tarjeta PNG 1200x630 pública (S8:
+  imagen del preview de WhatsApp; 404 si no existe o inactiva).
+- GET  /greetings/share/{slug}        — página HTML pública con meta OG/
+  Twitter para la miniatura de WhatsApp (S8); 404 si no existe o inactiva.
 
 La validación del body (mes 1-12, día 1-31) ocurre en el schema ANTES de
 entrar al endpoint: un body inválido responde 422 sin escribir nada.
 """
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_admin_user
@@ -24,7 +29,11 @@ from app.schemas.celebration import (
 )
 from app.services.greetings import catalog
 from app.services.greetings.broadcast import broadcast_celebration
-from app.services.greetings.greeting_card import greeting_card_svg
+from app.services.greetings.greeting_card import (
+    greeting_card_png_bytes,
+    greeting_card_svg,
+    greeting_share_html,
+)
 
 router = APIRouter()
 
@@ -104,3 +113,41 @@ async def greeting_card(
         content=svg,
         media_type="image/svg+xml; charset=utf-8",
     )
+
+
+@router.get("/card/{slug}.png")
+async def greeting_card_png(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Tarjeta PNG pública (S8): imagen del preview de WhatsApp."""
+    celebration = await catalog.get_active_by_slug(db, slug)
+    if celebration is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tarjeta no encontrada",
+        )
+
+    png = greeting_card_png_bytes(
+        celebration.name, celebration.slug, celebration.message or ""
+    )
+    return Response(content=png, media_type="image/png")
+
+
+@router.get("/share/{slug}", response_class=HTMLResponse)
+async def greeting_share(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Página HTML pública con meta OG/Twitter para la miniatura de WhatsApp (S8)."""
+    celebration = await catalog.get_active_by_slug(db, slug)
+    if celebration is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Felicitación no encontrada",
+        )
+
+    html = greeting_share_html(
+        celebration.name, celebration.slug, celebration.message or ""
+    )
+    return HTMLResponse(content=html)

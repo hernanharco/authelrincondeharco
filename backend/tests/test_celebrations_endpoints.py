@@ -19,6 +19,7 @@ S2 — Tarjeta:
 Sin red: httpx.AsyncClient sobre ASGITransport + SQLite (aiosqlite), mismo
 patrón que tests/test_audit_endpoints.py.
 """
+import struct
 import uuid
 
 import pytest
@@ -533,3 +534,94 @@ class TestGreetingCard:
         assert card_url("navidad") == (
             "https://api.example.com/api/v1/greetings/card/navidad.svg"
         )
+
+
+# ── S8: tarjeta PNG y página share para WhatsApp ────────────────
+
+
+class TestGreetingShareAndPng:
+    async def test_png_is_public_1200x630(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_catalog(db_session)
+        response = await client.get(f"{BASE}/card/navidad.png")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.headers["content-type"] == "image/png"
+        body = response.content
+        assert body[:8] == b"\x89PNG\r\n\x1a\n"
+        width, height = struct.unpack(">II", body[16:24])
+        assert (width, height) == (1200, 630)
+
+    async def test_png_palettes_differ_per_celebration(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_catalog(db_session)
+        navidad = (await client.get(f"{BASE}/card/navidad.png")).content
+        ano_nuevo = (await client.get(f"{BASE}/card/ano-nuevo.png")).content
+        assert navidad != ano_nuevo
+
+    async def test_png_404_for_unknown_and_inactive(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_catalog(db_session)
+        await seed_celebration(db_session, slug="apagada", is_active=False)
+
+        assert (
+            await client.get(f"{BASE}/card/no-existe.png")
+        ).status_code == status.HTTP_404_NOT_FOUND
+        assert (
+            await client.get(f"{BASE}/card/apagada.png")
+        ).status_code == status.HTTP_404_NOT_FOUND
+
+    async def test_share_page_is_public_html_with_og_meta(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_catalog(db_session)
+        response = await client.get(f"{BASE}/share/navidad")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.headers["content-type"].startswith("text/html")
+        html = response.text
+        png = f"{settings.backend_url.rstrip('/')}/api/v1/greetings/card/navidad.png"
+        assert 'property="og:title"' in html
+        assert "¡Feliz Navidad!" in html
+        assert 'property="og:description"' in html
+        assert 'property="og:image"' in html
+        assert png in html
+        assert 'property="og:image:width" content="1200"' in html
+        assert 'property="og:image:height" content="630"' in html
+        assert 'name="twitter:card" content="summary_large_image"' in html
+        # La imagen abre el PNG grande y la marca RINCOM.ES lleva al sitio.
+        assert f'href="{png}"' in html
+        assert 'href="https://www.rincom.es"' in html
+
+    async def test_share_page_escapes_name_and_message(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_celebration(
+            db_session,
+            name="<b>X</b>",
+            slug="especial",
+            message='<img src=x onerror=alert(1)>',
+        )
+        response = await client.get(f"{BASE}/share/especial")
+
+        assert response.status_code == status.HTTP_200_OK
+        html = response.text
+        assert "<b>X</b>" not in html
+        assert "&lt;b&gt;X&lt;/b&gt;" in html
+        assert "<img src=x" not in html
+
+    async def test_share_page_404_for_unknown_and_inactive(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        await seed_catalog(db_session)
+        await seed_celebration(db_session, slug="apagada", is_active=False)
+
+        assert (
+            await client.get(f"{BASE}/share/no-existe")
+        ).status_code == status.HTTP_404_NOT_FOUND
+        assert (
+            await client.get(f"{BASE}/share/apagada")
+        ).status_code == status.HTTP_404_NOT_FOUND
