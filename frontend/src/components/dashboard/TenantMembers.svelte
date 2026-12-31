@@ -11,6 +11,7 @@
   import { formatDate } from '../../utils/date';
   import { displayMemberRole, memberRoleTooltip } from '../../utils/auth.roles';
   import { apiUrl, ENDPOINTS } from '../../config/api.config';
+  import { showToast } from '../../lib/toast';
   import UserAvatar from './UserAvatar.svelte';
   import RoleBadge from './RoleBadge.svelte';
   import StatusBadge from './StatusBadge.svelte';
@@ -81,12 +82,15 @@
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         error = typeof body.detail === 'string' ? body.detail : 'No se pudo asignar';
+        showToast(error, 'error');
         return;
       }
+      showToast('Miembro agregado correctamente', 'success');
       selectedUserId = '';
       await reloadMembers();
     } catch {
       error = 'Error de conexión al asignar';
+      showToast(error, 'error');
     } finally {
       sending = false;
     }
@@ -104,11 +108,14 @@
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         error = typeof body.detail === 'string' ? body.detail : 'No se pudo quitar';
+        showToast(error, 'error');
         return;
       }
+      showToast('Miembro quitado correctamente', 'success');
       await reloadMembers();
     } catch {
       error = 'Error de conexión al quitar';
+      showToast(error, 'error');
     } finally {
       sending = false;
     }
