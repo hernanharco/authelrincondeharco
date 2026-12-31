@@ -99,6 +99,35 @@ function formatDate(d: string) {
       </div>
     </div>
 
+    <!-- Fecha de nacimiento (S6: alimenta el saludo automático de cumpleaños) -->
+    <div class="bg-[#1E2130] border border-[#2D3148] rounded-lg p-6">
+      <h2 class="text-lg font-semibold text-[#F9FAFB] mb-4">Fecha de Nacimiento</h2>
+      <div class="flex flex-wrap items-end gap-3">
+        <div>
+          <label for="birth-date" class="block text-sm text-[#9CA3AF] mb-2">
+            Fecha de nacimiento
+            {user.birth_date ? (
+              <span class="text-[#6B7280]">(actual: {String(user.birth_date).slice(0, 10)})</span>
+            ) : (
+              <span class="text-[#6B7280]">(sin registrar)</span>
+            )}
+          </label>
+          <input
+            type="date"
+            id="birth-date"
+            value={user.birth_date ? String(user.birth_date).slice(0, 10) : ''}
+            class="px-3 py-2 bg-[#2D3148] border border-[#374151] rounded-lg text-[#F9FAFB] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+          />
+        </div>
+        <button
+          id="btn-birth"
+          class="px-4 py-2 bg-[#6366F1] text-white rounded-lg hover:bg-[#5558E3] transition-colors font-medium"
+        >
+          Guardar
+        </button>
+      </div>
+    </div>
+
     <!-- Gestión de Rol y Estado -->
     <div class="bg-[#1E2130] border border-[#2D3148] rounded-lg p-6">
       <h2 class="text-lg font-semibold text-[#F9FAFB] mb-4">Gestión de Acceso</h2>
@@ -285,6 +314,18 @@ function formatDate(d: string) {
       const btn = e.target as HTMLButtonElement;
       const currentlyLocked = btn.innerText.includes('Desbloquear');
       updateUser(ENDPOINTS.users.lock(userId), { is_locked: !currentlyLocked });
+    });
+
+    // S6 — fecha de nacimiento: PATCH /users/{id}/profile con { birth_date }.
+    // updateUser ya centraliza el toast + recarga diferida de esta página.
+    document.getElementById('btn-birth')?.addEventListener('click', () => {
+      const birthInput = document.getElementById('birth-date') as HTMLInputElement;
+      const birth_date = birthInput?.value;
+      if (!birth_date) {
+        showToast('Seleccioná una fecha de nacimiento', 'error');
+        return;
+      }
+      updateUser(ENDPOINTS.users.profile(userId), { birth_date });
     });
   });
 </script>

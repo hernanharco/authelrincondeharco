@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 from app.types.enums import UserRole, UserStatus
@@ -23,6 +23,7 @@ class UserResponse(BaseModel):
     request_country: Optional[str] = None
     request_city: Optional[str] = None
     request_region: Optional[str] = None
+    birth_date: Optional[date] = None
     login_count: int = 0
     tenant_id: Optional[str] = None
     created_at: datetime
@@ -84,6 +85,7 @@ class UserUpdate(BaseModel):
     last_ip: Optional[str] = None
     login_count: Optional[int] = None
     tenant_id: Optional[str] = None
+    birth_date: Optional[date] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -132,6 +134,7 @@ class ProfileUpdate(BaseModel):
     """
 
     avatar_url: Optional[str] = None
+    birth_date: Optional[date] = None
 
 
 class PasswordReset(BaseModel):

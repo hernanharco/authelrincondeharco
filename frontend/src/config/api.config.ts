@@ -58,6 +58,13 @@ export const ENDPOINTS = {
     list: '/api/v1/modules/',
     byId: (id: string) => `/api/v1/modules/${id}`,
   },
+  greetings: {
+    // S5 — catálogo de festividades: GET lista / POST alta / POST {id}/send.
+    celebrations: '/api/v1/greetings/celebrations',
+    send: (id: number | string) => `/api/v1/greetings/celebrations/${id}/send`,
+    // Tarjeta SVG pública (sin auth): se sirve con publicApiUrl.
+    card: (slug: string) => `/api/v1/greetings/card/${slug}.svg`,
+  },
   audit: {
     // GET /api/v1/audit/events (S3): solo admin; filtros/paginación como query.
     // Los params vacíos se omiten; limit lo pone la página (50, default del backend).

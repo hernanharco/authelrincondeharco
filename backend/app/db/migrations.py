@@ -12,7 +12,7 @@ con un modelo que pide columnas inexistentes.
 """
 
 import logging
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection
@@ -22,6 +22,7 @@ logger = logging.getLogger("authCore.migrations")
 
 USERS_TABLE = "users"
 AUDIT_TABLE = "admin_audit_events"
+CELEBRATIONS_TABLE = "celebrations"
 
 # (columna, tipo DDL). Agregar acá las columnas nuevas de `users`.
 USER_COLUMNS: Sequence[Tuple[str, str]] = (
@@ -29,7 +30,83 @@ USER_COLUMNS: Sequence[Tuple[str, str]] = (
     ("request_city", "VARCHAR(128)"),
     ("request_region", "VARCHAR(128)"),
     ("approval_notified_at", "TIMESTAMP WITH TIME ZONE"),
+    # Feature holiday-greetings (S4): fecha de nacimiento y marca del
+    # saludo automático anual de cumpleaños.
+    ("birth_date", "DATE"),
+    ("birthday_notified_at", "TIMESTAMP WITH TIME ZONE"),
 )
+
+# Seed del catálogo base de felicitaciones (S1): (name, slug, month, day,
+# message, is_birthday). `month`/`day` NULL en la festividad de cumpleaños.
+# Los mensajes son texto fijo en español, sin comillas simples (viajan
+# dentro de un INSERT literal).
+# (name, slug, month, day, message, is_birthday) de una festividad base.
+CelebrationSeedRow = Tuple[str, str, Optional[int], Optional[int], str, bool]
+BASE_CELEBRATIONS: Sequence[CelebrationSeedRow] = (
+    (
+        "Navidad",
+        "navidad",
+        12,
+        25,
+        "¡Feliz Navidad! Que la paz y la alegría llenen tu hogar en esta fecha tan especial.",
+        False,
+    ),
+    (
+        "Año Nuevo",
+        "ano-nuevo",
+        1,
+        1,
+        "¡Feliz Año Nuevo! Que este nuevo año te traiga salud, éxitos y muchos motivos para sonreír.",
+        False,
+    ),
+    (
+        "Cumpleaños",
+        "cumpleanos",
+        None,
+        None,
+        "¡Feliz cumpleaños! Que tu día esté lleno de amor, celebración y buenas sorpresas.",
+        True,
+    ),
+)
+
+
+def _celebration_seed_statements(sync_conn: Connection) -> List[str]:
+    """
+    INSERT idempotente de las 3 festividades base por `slug` (S1).
+
+    `ON CONFLICT (slug) DO NOTHING`: reejecutar en cada arranque nunca
+    duplica ni sobreescribe filas (tampoco las que un admin creó).
+
+    En Postgres la tabla va calificada con el esquema efectivo (el
+    `search_path` del motor → `authharco`), igual que `admin_audit_events`;
+    SQLite (solo suite de tests) no admite nombres calificados → sin
+    calificar. El `ON CONFLICT (slug)` es portable: SQLite ≥ 3.24 y
+    PostgreSQL lo soportan igual.
+    """
+    if sync_conn.dialect.name == "postgresql":
+        schema = inspect(sync_conn).default_schema_name
+        table = f"{schema}.{CELEBRATIONS_TABLE}"
+    else:
+        table = CELEBRATIONS_TABLE
+
+    rows = []
+    for name, slug, month, day, message, is_birthday in BASE_CELEBRATIONS:
+        month_sql = "NULL" if month is None else str(month)
+        day_sql = "NULL" if day is None else str(day)
+        rows.append(
+            f"('{name}', '{slug}', {month_sql}, {day_sql}, "
+            f"'{message}', {'TRUE' if is_birthday else 'FALSE'}, TRUE)"
+        )
+
+    values = ",\n    ".join(rows)
+    return [
+        (
+            f"INSERT INTO {table} "
+            "(name, slug, month, day, message, is_birthday, is_active)\n"
+            f"    VALUES\n    {values}\n"
+            "    ON CONFLICT (slug) DO NOTHING"
+        )
+    ]
 
 
 def _audit_ddl_statements(sync_conn: Connection) -> List[str]:
@@ -106,6 +183,19 @@ def _sync_apply(sync_conn: Connection) -> List[str]:
         logger.info("Tabla %s creada (DDL idempotente)", AUDIT_TABLE)
 
     existing = set(_existing_columns(sync_conn, USERS_TABLE))
+
+    # Seed del catálogo base de felicitaciones (S1): idempotente por slug.
+    # Si la tabla aún no existe (create_all no corrió), se omite con log:
+    # la creará `create_all` y el próximo arranque completa el seed.
+    if CELEBRATIONS_TABLE in inspect(sync_conn).get_table_names():
+        for statement in _celebration_seed_statements(sync_conn):
+            sync_conn.execute(text(statement))
+    else:
+        logger.info(
+            "Tabla %s ausente: seed omitido (create_all la creará)",
+            CELEBRATIONS_TABLE,
+        )
+
     if not existing:
         # Sin tabla no hay nada que migrar: create_all la crea completa.
         return []

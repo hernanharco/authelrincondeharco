@@ -4,7 +4,7 @@ Define la estructura de la tabla users en la base de datos.
 Sin lógica de negocio — solo mapeo de columnas.
 """
 
-from sqlalchemy import Column, String, Boolean, Enum, Integer, DateTime, Text, ForeignKey
+from sqlalchemy import Column, String, Boolean, Date, Enum, Integer, DateTime, Text, ForeignKey
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 
@@ -143,6 +143,19 @@ class User(Base):
         DateTime(timezone=True),
         nullable=True,
         comment="Último aviso por correo a los administradores que incluyó esta solicitud",
+    )
+
+    # ── Cumpleaños automático por fecha (feature holiday-greetings, S4) ──
+    birth_date = Column(
+        Date,
+        nullable=True,
+        comment="Fecha de nacimiento (para el saludo automático de cumpleaños)",
+    )
+
+    birthday_notified_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Cuándo se envió la felicitación de cumpleaños de este año",
     )
 
     login_count = Column(
