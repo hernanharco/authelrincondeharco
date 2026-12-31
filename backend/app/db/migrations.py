@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 logger = logging.getLogger("authCore.migrations")
 
 USERS_TABLE = "users"
+AUDIT_TABLE = "admin_audit_events"
 
 # (columna, tipo DDL). Agregar acá las columnas nuevas de `users`.
 USER_COLUMNS: Sequence[Tuple[str, str]] = (
@@ -31,6 +32,64 @@ USER_COLUMNS: Sequence[Tuple[str, str]] = (
 )
 
 
+def _audit_ddl_statements(sync_conn: Connection) -> List[str]:
+    """
+    DDL idempotente de `admin_audit_events` + sus 3 índices (S1).
+
+    `create_all` ya crea la tabla que falta, pero el spec pide además este
+    DDL de red de seguridad para que una BD existente la tenga aunque
+    `create_all` no llegue a correr. Todo con `IF NOT EXISTS`: reejecutar
+    en cada arranque es seguro.
+
+    En Postgres va calificado con el esquema efectivo (el `search_path` del
+    motor → `authharco`). SQLite (solo suite de tests) no admite nombres
+    calificados en `REFERENCES` ni en el nombre del índice: ahí sin calificar.
+    """
+    if sync_conn.dialect.name == "postgresql":
+        schema = inspect(sync_conn).default_schema_name
+
+        def q(name: str) -> str:
+            return f"{schema}.{name}"
+    else:
+
+        def q(name: str) -> str:
+            return name
+
+    return [
+        f"""CREATE TABLE IF NOT EXISTS {q(AUDIT_TABLE)} (
+    id VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    actor_user_id INTEGER,
+    actor_email TEXT,
+    actor_role VARCHAR(20),
+    action TEXT NOT NULL,
+    target_user_id INTEGER,
+    target_user_email VARCHAR(255),
+    target_tenant_id VARCHAR(36),
+    target_tenant_slug VARCHAR(50),
+    details JSON,
+    ip VARCHAR(45),
+    PRIMARY KEY (id),
+    FOREIGN KEY(actor_user_id) REFERENCES {q(USERS_TABLE)}(id) ON DELETE SET NULL
+)""",
+        # PostgreSQL: el nombre del índice NO admite calificación de esquema
+        # (CREATE INDEX authharco.ix_x → error de sintaxis); el índice nace en
+        # el esquema de la tabla calificada del ON.
+        (
+            "CREATE INDEX IF NOT EXISTS ix_admin_audit_events_created_at "
+            f"ON {q(AUDIT_TABLE)} (created_at DESC)"
+        ),
+        (
+            "CREATE INDEX IF NOT EXISTS ix_admin_audit_events_target_tenant_id "
+            f"ON {q(AUDIT_TABLE)} (target_tenant_id)"
+        ),
+        (
+            "CREATE INDEX IF NOT EXISTS ix_admin_audit_events_target_user_id "
+            f"ON {q(AUDIT_TABLE)} (target_user_id)"
+        ),
+    ]
+
+
 def _existing_columns(sync_conn: Connection, table: str) -> List[str]:
     inspector = inspect(sync_conn)
     if table not in inspector.get_table_names():
@@ -39,6 +98,13 @@ def _existing_columns(sync_conn: Connection, table: str) -> List[str]:
 
 
 def _sync_apply(sync_conn: Connection) -> List[str]:
+    # Tabla de auditoría (S1): IF NOT EXISTS, corre en cada arranque.
+    table_missing = AUDIT_TABLE not in inspect(sync_conn).get_table_names()
+    for statement in _audit_ddl_statements(sync_conn):
+        sync_conn.execute(text(statement))
+    if table_missing:
+        logger.info("Tabla %s creada (DDL idempotente)", AUDIT_TABLE)
+
     existing = set(_existing_columns(sync_conn, USERS_TABLE))
     if not existing:
         # Sin tabla no hay nada que migrar: create_all la crea completa.
@@ -57,11 +123,14 @@ def _sync_apply(sync_conn: Connection) -> List[str]:
 
 async def apply_idempotent_migrations(conn: AsyncConnection) -> List[str]:
     """
-    Agrega las columnas faltantes de `users`.
+    Crea `admin_audit_events` si falta (S1) y agrega las columnas
+    faltantes de `users`.
 
     Returns:
         Nombres de las columnas efectivamente agregadas (vacío si no faltaba
         ninguna, que es el caso normal en cada arranque posterior al primero).
+        La creación de la tabla no se retorna: se loguea en `_sync_apply`
+        vía logger (el contrato de retorno es de columnas de `users`).
     """
     added = await conn.run_sync(_sync_apply)
     if added:

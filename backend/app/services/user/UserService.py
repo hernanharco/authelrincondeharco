@@ -119,13 +119,22 @@ class UserService(IUserService):
         return deleted_user
 
     async def update_user_role(
-        self, user_id: int, new_role: UserRole, current_user: User
+        self,
+        user_id: int,
+        new_role: UserRole,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Actualiza el rol de un usuario con validaciones.
+
+        `actor`/`ip` se resuelven en el endpoint y viajan al servicio
+        para el evento de auditoría (opcional: sin actor = sistema).
         """
         return await self.update_service.update_user_role(
-            user_id, new_role, current_user
+            user_id, new_role, current_user, actor=actor, ip=ip
         )
 
     async def get_pending_users(self, current_user: User) -> List[User]:
@@ -149,23 +158,41 @@ class UserService(IUserService):
         return await self.query_service.get_users_by_origin(current_user)
 
     async def update_user_status(
-        self, user_id: int, new_status: UserStatus, current_user: User
+        self,
+        user_id: int,
+        new_status: UserStatus,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Actualiza el estado de un usuario.
+
+        `actor`/`ip` se resuelven en el endpoint y viajan al servicio
+        para el evento de auditoría (opcional: sin actor = sistema).
         """
         return await self.update_service.update_user_status(
-            user_id, new_status, current_user
+            user_id, new_status, current_user, actor=actor, ip=ip
         )
 
     async def update_user_lock(
-        self, user_id: int, is_locked: bool, current_user: User
+        self,
+        user_id: int,
+        is_locked: bool,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Bloquea o desbloquea un usuario.
+
+        `actor`/`ip` se resuelven en el endpoint y viajan al servicio
+        para el evento de auditoría (opcional: sin actor = sistema).
         """
         return await self.update_service.update_user_lock(
-            user_id, is_locked, current_user
+            user_id, is_locked, current_user, actor=actor, ip=ip
         )
 
     async def update_user_notes(

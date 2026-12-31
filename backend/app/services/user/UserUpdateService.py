@@ -11,6 +11,7 @@ from app.models.user import User
 from app.types.enums import UserRole, UserStatus
 from app.core.security import get_password_hash
 from app.interfaces.user.IUserRepository import IUserRepository
+from app.services.audit.AuditService import AuditService
 from app.services.membership.MembershipService import MembershipService
 from app.services.user.UserValidationService import UserValidationService
 from app.services.email.EmailService import EmailService
@@ -37,6 +38,7 @@ class UserUpdateService:
         # mockea db con AsyncMock); por defecto el real sobre la sesión.
         self.membership_service = membership_service or MembershipService(db)
         self.email_service = email_service or EmailService(db)
+        self.audit_service = AuditService(db)
 
     async def update_user(
         self, user_id: int, update_data: Dict[str, Any], current_user: User
@@ -69,10 +71,20 @@ class UserUpdateService:
         return await self.user_repository.update(user_id, update_data)
 
     async def update_user_role(
-        self, user_id: int, new_role: UserRole, current_user: User
+        self,
+        user_id: int,
+        new_role: UserRole,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Actualiza el rol de un usuario con validaciones.
+
+        `actor`/`ip` (admin autenticado, resuelto en el endpoint) alimentan
+        el evento de auditoría; sin actor (llamada interna) el evento queda
+        como sistema (NULL).
         """
         UserValidationService.validate_self_role_change(current_user, user_id)
 
@@ -88,6 +100,17 @@ class UserUpdateService:
         if new_role != UserRole.NONE:
             update_data.update({"status": UserStatus.ACTIVE, "is_active": True})
 
+        # Evento en la MISMA transacción que el cambio (S2): si el commit
+        # falla no queda evento; si una validación de arriba falló (403/404)
+        # nunca se llega acá.
+        await self.audit_service.record_event(
+            "user.role",
+            actor=actor,
+            ip=ip,
+            target_user=user,
+            details={"from": user.role.value, "to": new_role.value},
+        )
+
         updated = await self.user_repository.update(user_id, update_data)
 
         # Mismo criterio que update_user_status (S1): al activar, vincular
@@ -98,10 +121,20 @@ class UserUpdateService:
         return updated
 
     async def update_user_status(
-        self, user_id: int, new_status: UserStatus, current_user: User
+        self,
+        user_id: int,
+        new_status: UserStatus,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Actualiza el estado de un usuario.
+
+        `actor`/`ip` (admin autenticado, resuelto en el endpoint) alimentan
+        el evento de auditoría; sin actor (llamada interna) el evento queda
+        como sistema (NULL).
         """
         user = await self.user_repository.get_by_id(user_id)
         UserValidationService.validate_user_exists(user)
@@ -117,6 +150,17 @@ class UserUpdateService:
             "status": new_status,
             "is_active": new_status == UserStatus.ACTIVE,
         }
+
+        # Evento en la MISMA transacción que el cambio (S2): si el commit
+        # falla no queda evento; si una validación de arriba falló (403/404)
+        # nunca se llega acá.
+        await self.audit_service.record_event(
+            "user.status",
+            actor=actor,
+            ip=ip,
+            target_user=user,
+            details={"from": previous_status.value, "to": new_status.value},
+        )
 
         updated = await self.user_repository.update(user_id, update_data)
 
@@ -144,16 +188,38 @@ class UserUpdateService:
         return updated
 
     async def update_user_lock(
-        self, user_id: int, is_locked: bool, current_user: User
+        self,
+        user_id: int,
+        is_locked: bool,
+        current_user: User,
+        *,
+        actor: Optional[User] = None,
+        ip: Optional[str] = None,
     ) -> User:
         """
         Bloquea o desbloquea un usuario.
+
+        `actor`/`ip` (admin autenticado, resuelto en el endpoint) alimentan
+        el evento de auditoría; sin actor (llamada interna) el evento queda
+        como sistema (NULL).
         """
         user = await self.user_repository.get_by_id(user_id)
         UserValidationService.validate_user_exists(user)
 
         UserValidationService.validate_admin_permission(
             current_user, "bloquear usuarios"
+        )
+
+        # Evento en la MISMA transacción que el cambio (S2): si el commit
+        # falla no queda evento; si una validación de arriba falló (403/404)
+        # nunca se llega acá.
+        action = "user.lock" if is_locked else "user.unlock"
+        await self.audit_service.record_event(
+            action,
+            actor=actor,
+            ip=ip,
+            target_user=user,
+            details={"from": user.is_locked, "to": is_locked},
         )
 
         return await self.user_repository.update(user_id, {"is_locked": is_locked})
